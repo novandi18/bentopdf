@@ -59,6 +59,7 @@ BentoPDF offers a comprehensive suite of tools to handle all your PDF needs.
 | :--- | :--- |
 | **PDF to Image** | Convert PDF pages to JPG, PNG, WebP, BMP, or TIFF formats. |
 | **PDF to Greyscale** | Convert a color PDF into a black-and-white version. |
+| **Extract Images** | Save the images embedded in a PDF in their original quality. |
 | **OCR PDF** | Make scanned PDFs searchable and copyable using Optical Character Recognition. |
 
 ### Secure & Optimize PDFs

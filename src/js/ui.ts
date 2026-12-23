@@ -1837,4 +1837,36 @@ posterize: () => `
     </div>
 `,
 
+'extract-images': () => `
+    <h2 class="text-2xl font-bold text-white mb-4">Extract Images</h2>
+    <p class="mb-6 text-gray-400">Save the images embedded in your PDF. JPG images keep their original quality, and other images are saved as PNG.</p>
+    ${createFileInputHTML()}
+    <div id="file-display-area" class="mt-4 space-y-2"></div>
+
+    <div id="extract-images-options" class="hidden mt-6 space-y-4">
+        <div>
+            <label for="min-size-slider" class="block mb-2 text-sm font-medium text-gray-300">
+                Minimum size (<span id="min-size-value">50</span>px)
+            </label>
+            <input type="range" id="min-size-slider" min="0" max="500" step="10" value="50" class="w-full">
+            <p class="text-xs text-gray-400 mt-1">Hides images whose shorter side is smaller than this, such as icons and lines.</p>
+        </div>
+
+        <div class="p-4 bg-gray-900 border border-gray-700 rounded-lg">
+            <h3 class="text-lg font-semibold text-white mb-2">Images</h3>
+            <p id="extracted-images-text" class="text-gray-300"></p>
+            <div class="border-b border-gray-700 py-3 mb-4">
+                <label class="inline-flex items-center gap-2 font-semibold text-white cursor-pointer">
+                    <input type="checkbox" id="select-all-images" class="w-4 h-4 accent-indigo-600">
+                    Select / Deselect All
+                </label>
+            </div>
+            <div id="extracted-images-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4"></div>
+            <p id="no-visible-images" class="text-sm text-gray-400" hidden>All images are smaller than the minimum size. Lower it to see them.</p>
+        </div>
+
+        <button id="process-btn" class="btn-gradient w-full mt-6" disabled>Download Selected Images</button>
+    </div>
+`,
+
 };
