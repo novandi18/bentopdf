@@ -235,13 +235,15 @@ const createFileInputHTML = (options = {}) => {
     const acceptedFiles = options.accept || 'application/pdf';
     // @ts-expect-error TS(2339) FIXME: Property 'showControls' does not exist on type '{}... Remove this comment to see the full error message
     const showControls = options.showControls || false; // NEW: Add this parameter
+    // @ts-expect-error TS(2339) FIXME: Property 'hint' does not exist on type '{}'.
+    const hint = options.hint || (multiple ? 'PDFs or Images' : 'A single PDF file');
 
     return `
         <div id="drop-zone" class="relative flex flex-col items-center justify-center w-full h-48 border-2 border-dashed border-gray-600 rounded-xl cursor-pointer bg-gray-900 hover:bg-gray-700 transition-colors duration-300">
             <div class="flex flex-col items-center justify-center pt-5 pb-6">
                 <i data-lucide="upload-cloud" class="w-10 h-10 mb-3 text-gray-400"></i>
                 <p class="mb-2 text-sm text-gray-400"><span class="font-semibold">Click to select a file</span> or drag and drop</p>
-                <p class="text-xs text-gray-500">${multiple ? 'PDFs or Images' : 'A single PDF file'}</p>
+                <p class="text-xs text-gray-500">${hint}</p>
                 <p class="text-xs text-gray-500">Your files never leave your device.</p>
             </div>
             <input id="file-input" type="file" class="absolute top-0 left-0 w-full h-full opacity-0 cursor-pointer" ${multiple} accept="${acceptedFiles}">
@@ -1434,22 +1436,21 @@ compress: () => `
 `,
 
     'word-to-pdf': () => `
-        <h2 class="text-2xl font-bold text-white mb-4">Word to PDF Converter</h2>
-        <p class="mb-6 text-gray-400">Upload a .docx file to convert it into a high-quality PDF with selectable text. Complex layouts may not be perfectly preserved.</p>
-        
-        <div id="file-input-wrapper">
-             <div class="relative flex flex-col items-center justify-center w-full h-48 border-2 border-dashed border-gray-600 rounded-xl cursor-pointer bg-gray-900 hover:bg-gray-700">
-                <div class="flex flex-col items-center justify-center pt-5 pb-6">
-                    <i data-lucide="file-text" class="w-10 h-10 mb-3 text-gray-400"></i>
-                    <p class="mb-2 text-sm text-gray-400"><span class="font-semibold">Click to select a file</span> or drag and drop</p>
-                    <p class="text-xs text-gray-500">A single .docx file</p>
-                </div>
-                <input id="file-input" type="file" class="absolute top-0 left-0 w-full h-full opacity-0 cursor-pointer" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
-            </div>
-        </div>
-        
+        <h2 class="text-2xl font-bold text-white mb-4">Word to PDF</h2>
+        <p class="mb-6 text-gray-400">Convert a Word document into a PDF with selectable text. Check the result in the preview, then download it.</p>
+        ${createFileInputHTML({ accept: '.doc,.docx,.odt,.rtf', hint: 'A single DOC, DOCX, ODT, or RTF file' })}
+        <p class="text-xs text-gray-400 mt-2">The first conversion downloads about 80 MB. After that, the converter is stored in your browser.</p>
         <div id="file-display-area" class="mt-4 space-y-2"></div>
-        <button id="process-btn" class="btn-gradient w-full mt-6" disabled>Preview & Convert</button>
+
+        <div id="word-to-pdf-options" class="hidden mt-6 space-y-4">
+            <div class="p-4 bg-gray-900 border border-gray-700 rounded-lg">
+                <h3 class="text-lg font-semibold text-white mb-2">Preview</h3>
+                <p id="word-preview-text" class="text-gray-300"></p>
+                <div id="word-preview-pages" role="region" tabindex="0" aria-label="Page previews" class="mt-4 h-[60vh] overflow-y-auto space-y-4 p-4 bg-gray-800 border border-gray-700 rounded-lg"></div>
+            </div>
+
+            <button id="process-btn" class="btn-gradient w-full mt-6">Download PDF</button>
+        </div>
     `,
 
     'sign-pdf': () => `

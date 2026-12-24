@@ -47,7 +47,7 @@ export const categories = [
             { id: 'txt-to-pdf', name: 'Text to PDF', icon: 'file-pen', subtitle: 'Convert a plain text file into a PDF.' },
             // { id: 'md-to-pdf', name: 'Markdown to PDF', icon: 'file-text', subtitle: 'Convert a Markdown file into a PDF.' },
             // { id: 'scan-to-pdf', name: 'Scan to PDF', icon: 'camera', subtitle: 'Use your camera to create a scanned PDF.' },
-            // { id: 'word-to-pdf', name: 'Word to PDF', icon: 'file-text', subtitle: 'Convert .docx documents to PDF.' },
+            { id: 'word-to-pdf', name: 'Word to PDF', icon: 'file-text', subtitle: 'Convert DOC, DOCX, ODT, and RTF files to PDF.' },
         ]
     },
     {

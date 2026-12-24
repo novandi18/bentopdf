@@ -334,6 +334,9 @@ export function setupFileInputHandler(toolId) {
                     }
                 };
             }
+            if (typeof toolLogic[toolId]?.setup === 'function') {
+                toolLogic[toolId].setup();
+            }
         } else if (toolId === 'edit') {
             const file = state.files[0];
             if (!file) return;
@@ -373,7 +376,14 @@ export function setupFileInputHandler(toolId) {
         }
     };
 
-    fileInput.addEventListener('change', (e) => processFiles(Array.from((e.target as HTMLInputElement).files || [])));
+    fileInput.addEventListener('change', (e) => {
+        const input = e.target as HTMLInputElement;
+        const files = Array.from(input.files || []);
+        // Browsers report no change when the same file is picked again, for example
+        // to retry, or after editing it. Clearing the input makes that work.
+        if (!isMultiFileTool) input.value = '';
+        processFiles(files);
+    });
 
     const setupAddMoreButton = () => {
         const addMoreBtn = document.getElementById('add-more-btn');

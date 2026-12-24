@@ -53,6 +53,7 @@ BentoPDF offers a comprehensive suite of tools to handle all your PDF needs.
 | **Image to PDF** | Convert JPG, PNG, WebP, SVG, BMP, HEIC, and TIFF images to PDF. |
 | **Markdown to PDF** | Convert `.md` files into professional PDF documents. |
 | **Text to PDF** | Convert plain text files into a PDF. |
+| **Word to PDF** | Convert DOC, DOCX, ODT, and RTF documents to PDF with selectable text. Needs [HTTPS or localhost](#-word-to-pdf-requirements). |
 
 ### Convert from PDF
 | Tool Name | Description |
@@ -137,6 +138,19 @@ This is the fastest way to try BentoPDF without setting up a development environ
     ```
     This ensures your latest changes are applied inside the container
 
+### 📄 Word to PDF Requirements
+
+Word to PDF runs LibreOffice in the browser. Documents are never uploaded, but there are two requirements for self-hosting:
+
+-   **Open BentoPDF over HTTPS or on `localhost`.** Browsers do not allow this converter on plain HTTP addresses such as `http://192.168.1.10:3000`. Use a reverse proxy with a certificate. All other tools keep working without HTTPS.
+-   **Send these headers** if you use your own web server. The Docker image and the Vite server already do.
+    ```
+    Cross-Origin-Opener-Policy: same-origin
+    Cross-Origin-Embedder-Policy: require-corp
+    ```
+
+The converter is about 80 MB. It is only downloaded when someone uses the tool, and is then stored in their browser.
+
 ---
 
 
@@ -189,6 +203,7 @@ BentoPDF wouldn’t be possible without the amazing open-source tools and librar
 - **[PDFKit](https://pdfkit.org/)** – For creating and editing PDFs with ease.  
 - **[EmbedPDF](https://github.com/embedpdf/embed-pdf-viewer)** – For seamless PDF embedding in web pages.  
 - **[Cropper.js](https://fengyuanchen.github.io/cropperjs/)** – For intuitive image cropping functionality.  
+- **[LibreOffice](https://www.libreoffice.org/)** and **[libreoffice-document-converter](https://github.com/matbeedotcom/libreoffice-document-converter)** (MPL-2.0) – For converting Word documents in the browser.  
 - **[Vite](https://vitejs.dev/)** – For lightning-fast development and build tooling.  
 - **[Tailwind CSS](https://tailwindcss.com/)** – For rapid, flexible, and beautiful UI styling.  
 

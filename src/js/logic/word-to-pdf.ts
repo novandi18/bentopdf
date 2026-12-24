@@ -1,131 +1,149 @@
-// NOTE: This is a work in progress and does not work correctly as of yet
 import { showLoader, hideLoader, showAlert } from '../ui.js';
-import { readFileAsArrayBuffer } from '../utils/helpers.js';
+import { downloadFile, formatBytes } from '../utils/helpers.js';
+import { ConversionError, convertToPdf, disposeLibreOffice } from '../utils/libreoffice.js';
+import type { ConversionFailure } from '../utils/libreoffice.js';
 import { state } from '../state.js';
+import * as pdfjsLib from 'pdfjs-dist';
 
-export async function wordToPdf() {
-    const file = state.files[0];
-    if (!file) {
-        showAlert('No File', 'Please upload a .docx file first.');
+const SUPPORTED_EXTENSIONS = ['doc', 'docx', 'odt', 'rtf'];
+
+const FAILURE_ALERTS: Record<Exclude<ConversionFailure, 'unsupported'>, [title: string, message: string]> = {
+    download: ['Download Failed', 'The converter could not be downloaded. Please check your connection and try again.'],
+    document: ['Could Not Open Document', 'The file may be corrupted, password-protected, or too large for the available memory. Try opening it in Word and saving a new copy without a password.'],
+    timeout: ['Conversion Took Too Long', 'The conversion was stopped because it took too long. Try a smaller document, or use a faster device.'],
+    engine: ['Converter Stopped', 'The converter stopped working, most likely because it ran out of memory. Close some tabs, or try a device with more memory.'],
+};
+
+let convertedPdf: { blob: Blob; fileName: string } | null = null;
+let previewDoc: pdfjsLib.PDFDocumentProxy | null = null;
+let pageObserver: IntersectionObserver | null = null;
+const nearbyPages = new Set<HTMLElement>();
+
+function clearResult() {
+    pageObserver?.disconnect();
+    nearbyPages.clear();
+    previewDoc?.destroy();
+    pageObserver = null;
+    previewDoc = null;
+    convertedPdf = null;
+}
+
+function closeTool() {
+    clearResult();
+    disposeLibreOffice();
+}
+
+function showFailure(error: unknown) {
+    console.error(error);
+    const reason = error instanceof ConversionError ? error.reason : 'document';
+    if (reason !== 'unsupported') {
+        showAlert(...FAILURE_ALERTS[reason]);
+    } else if (!window.isSecureContext) {
+        showAlert('Secure Connection Required', 'Browsers only allow this converter on secure pages. Please open this site over HTTPS, or on localhost.');
+    } else {
+        showAlert('Converter Not Available', 'This converter needs a recent browser, and a server that sends the Cross-Origin-Opener-Policy and Cross-Origin-Embedder-Policy headers.');
+    }
+}
+
+async function renderPage(holder: HTMLElement, pageNum: number) {
+    // Pages that are only scrolled past are skipped. Rendering them all would fill
+    // the memory and keep the page the user stops at blank for a long time.
+    await new Promise(resolve => setTimeout(resolve, 200));
+    if (!nearbyPages.has(holder)) return;
+
+    const page = await previewDoc.getPage(pageNum);
+    const scale = (holder.clientWidth * window.devicePixelRatio) / page.getViewport({ scale: 1 }).width;
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    canvas.className = 'block w-full h-full';
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport, canvas }).promise;
+    if (nearbyPages.has(holder)) holder.replaceChildren(canvas);
+}
+
+/** Lists all pages, but only keeps the ones near the visible area rendered. */
+async function showPreview(pdfBytes: Uint8Array) {
+    const container = document.getElementById('word-preview-pages');
+    previewDoc = await pdfjsLib.getDocument({ data: pdfBytes }).promise;
+
+    pageObserver = new IntersectionObserver(entries => {
+        entries.forEach(({ target, isIntersecting }) => {
+            const holder = target as HTMLElement;
+            const pageNum = Number(holder.dataset.pageNumber);
+            if (isIntersecting) {
+                nearbyPages.add(holder);
+                renderPage(holder, pageNum).catch(e => console.warn(`Could not preview page ${pageNum}:`, e));
+            } else {
+                nearbyPages.delete(holder);
+                holder.replaceChildren();
+            }
+        });
+    }, { root: container, rootMargin: '400px' });
+
+    for (let i = 1; i <= previewDoc.numPages; i++) {
+        const { width, height } = (await previewDoc.getPage(i)).getViewport({ scale: 1 });
+        const holder = document.createElement('div');
+        holder.className = 'w-full max-w-2xl mx-auto bg-white rounded shadow-lg overflow-hidden';
+        holder.style.aspectRatio = `${width} / ${height}`;
+        holder.dataset.pageNumber = i.toString();
+        holder.setAttribute('role', 'img');
+        holder.setAttribute('aria-label', `Page ${i}`);
+        container.appendChild(holder);
+        pageObserver.observe(holder);
+    }
+}
+
+export async function setupWordToPdfTool() {
+    const optionsPanel = document.getElementById('word-to-pdf-options');
+    const container = document.getElementById('word-preview-pages');
+
+    // This runs again for every uploaded file, so the last result goes first.
+    clearResult();
+    container.textContent = '';
+    optionsPanel.classList.add('hidden');
+    document.getElementById('back-to-grid')?.addEventListener('click', closeTool, { once: true });
+
+    const file: File = state.files[0];
+    const [, baseName, extension] = file.name.match(/^(.*)\.([^.]+)$/) || [];
+    if (!SUPPORTED_EXTENSIONS.includes(extension?.toLowerCase())) {
+        showAlert('Unsupported File', 'Please upload a DOC, DOCX, ODT, or RTF file.');
         return;
     }
 
-    showLoader('Preparing preview...');
-    
+    // The loader only blocks the mouse. Without this, the keyboard could still
+    // close the tool or pick another file in the middle of a conversion.
+    const toolInterface = document.getElementById('tool-interface');
+    toolInterface.inert = true;
+    showLoader('Loading converter...');
     try {
+        const pdfBytes = await convertToPdf(file, showLoader);
+        // Copied into the blob first, because pdf.js takes over the original bytes.
+        const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
+        // The panel has to be visible for the pages to be measured and rendered.
+        optionsPanel.classList.remove('hidden');
+        await showPreview(pdfBytes);
 
-        const mammothOptions = {
-            // @ts-expect-error TS(2304) FIXME: Cannot find name 'mammoth'.
-            convertImage: mammoth.images.inline((element: any) => {
-                return element.read("base64").then((imageBuffer: any) => {
-                    return {
-                        src: `data:${element.contentType};base64,${imageBuffer}`
-                    };
-                });
-            })
-        };
-        const arrayBuffer = await readFileAsArrayBuffer(file);
-        // @ts-expect-error TS(2304) FIXME: Cannot find name 'mammoth'.
-        const { value: html } = await mammoth.convertToHtml({ arrayBuffer }, mammothOptions);
-        
-        // Get references to our modal elements from index.html
-        const previewModal = document.getElementById('preview-modal');
-        const previewContent = document.getElementById('preview-content');
-        const downloadBtn = document.getElementById('preview-download-btn');
-        const closeBtn = document.getElementById('preview-close-btn');
-
-        const styledHtml = `
-            <style>
-                #preview-content { font-family: 'Times New Roman', Times, serif; font-size: 12pt; line-height: 1.5; color: black; }
-                #preview-content table { border-collapse: collapse; width: 100%; }
-                #preview-content td, #preview-content th { border: 1px solid #dddddd; text-align: left; padding: 8px; }
-                #preview-content img { max-width: 100%; height: auto; }
-                #preview-content a { color: #0000ee; text-decoration: underline; }
-            </style>
-            ${html}
-        `;
-        previewContent.innerHTML = styledHtml;
-        
-        const marginDiv = document.createElement('div');
-        marginDiv.style.height = '100px';
-        previewContent.appendChild(marginDiv);
-
-        const images = previewContent.querySelectorAll('img');
-        const imagePromises = Array.from(images).map(img => {
-            return new Promise((resolve) => {
-                // @ts-expect-error TS(2794) FIXME: Expected 1 arguments, but got 0. Did you forget to... Remove this comment to see the full error message
-                if (img.complete) resolve();
-                else img.onload = resolve;
-            });
-        });
-        await Promise.all(imagePromises);
-        
-
-        previewModal.classList.remove('hidden');
-        hideLoader();
-
-        const downloadHandler = async () => {
-            showLoader('Generating High-Quality PDF...');
-            
-            // @ts-expect-error TS(2339) FIXME: Property 'jspdf' does not exist on type 'Window & ... Remove this comment to see the full error message
-            const { jsPDF } = window.jspdf;
-            const doc = new jsPDF({
-                orientation: 'p',
-                unit: 'pt',
-                format: 'letter'
-            });
-
-            await doc.html(previewContent, {
-                callback: function (doc: any) {
-                    const links = previewContent.querySelectorAll('a');
-                    const pageHeight = doc.internal.pageSize.getHeight();
-                    const containerRect = previewContent.getBoundingClientRect(); // Get container's position
-
-                    links.forEach(link => {
-                        if (!link.href) return;
-                        
-                        const linkRect = link.getBoundingClientRect();
-                        
-                        // Calculate position relative to the preview container's top-left
-                        const relativeX = linkRect.left - containerRect.left;
-                        const relativeY = linkRect.top - containerRect.top;
-
-                        const pageNum = Math.floor(relativeY / pageHeight) + 1;
-                        const yOnPage = relativeY % pageHeight;
-
-                        doc.setPage(pageNum);
-                        try {
-                           doc.link(relativeX + 45, yOnPage + 45, linkRect.width, linkRect.height, { url: link.href });
-                        } catch (e) {
-                           console.warn("Could not add link:", link.href, e);
-                        }
-                    });
-
-                    const outputFileName = `${file.name.replace(/\.[^/.]+$/, "")}.pdf`;
-                    doc.save(outputFileName);
-                    hideLoader();
-                },
-                autoPaging: 'slice',
-                x: 45,
-                y: 45,
-                width: 522, 
-                windowWidth: previewContent.scrollWidth
-            });
-        };
-
-        const closeHandler = () => {
-            previewModal.classList.add('hidden');
-            previewContent.innerHTML = ''; 
-            downloadBtn.removeEventListener('click', downloadHandler);
-            closeBtn.removeEventListener('click', closeHandler);
-        };
-
-        downloadBtn.addEventListener('click', downloadHandler);
-        closeBtn.addEventListener('click', closeHandler);
-
+        const pageCount = previewDoc.numPages;
+        document.getElementById('word-preview-text').textContent =
+            `${pageCount} ${pageCount === 1 ? 'page' : 'pages'}, ${formatBytes(blob.size)}`;
+        container.scrollTop = 0;
+        convertedPdf = { blob, fileName: `${baseName}.pdf` };
     } catch (e) {
-        console.error(e);
+        clearResult();
+        optionsPanel.classList.add('hidden');
+        showFailure(e);
+    } finally {
         hideLoader();
-        showAlert('Preview Error', `Could not generate a preview. The file may be corrupt or contain unsupported features. Error: ${e.message}`);
+        toolInterface.inert = false;
+        document.getElementById('file-input')?.focus({ preventScroll: true });
     }
+}
+
+export function downloadConvertedPdf() {
+    if (!convertedPdf) {
+        showAlert('No Document', 'Please upload a document first.');
+        return;
+    }
+    downloadFile(convertedPdf.blob, convertedPdf.fileName);
 }

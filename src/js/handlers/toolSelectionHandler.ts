@@ -4,7 +4,7 @@ import { setupFileInputHandler } from './fileHandler.js';
 import { toolLogic } from '../logic/index.js';
 import { createIcons, icons } from 'lucide';
 
-const SETUP_AFTER_UPLOAD = ['sign-pdf', 'extract-images'];
+const SETUP_AFTER_UPLOAD = ['sign-pdf', 'extract-images', 'word-to-pdf'];
 
 export function setupToolInterface(toolId: any) {
     window.scrollTo({

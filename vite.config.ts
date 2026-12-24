@@ -3,6 +3,13 @@ import tailwindcss from '@tailwindcss/vite'
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import { resolve } from 'path';
 
+// LibreOffice (Word to PDF) needs threads, which browsers only allow on
+// cross-origin isolated pages. Keep in sync with nginx.conf.
+const isolationHeaders = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+};
+
 export default defineConfig({
   plugins: [
     tailwindcss(),
@@ -15,6 +22,8 @@ export default defineConfig({
       },
     }),
   ],
+  server: { headers: isolationHeaders },
+  preview: { headers: isolationHeaders },
   resolve: {
     alias: {
       stream: 'stream-browserify',
@@ -22,7 +31,9 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    include: ['pdfkit', 'blob-stream'],
+    // Listed because Vite would otherwise find the lazily imported converter only
+    // on first use, and reload the page in the middle of a conversion.
+    include: ['pdfkit', 'blob-stream', '@matbee/libreoffice-converter/browser'],
   },
   build: {
     rollupOptions: {

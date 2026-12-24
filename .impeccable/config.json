@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "gray-on-color",
+        "value": "*",
+        "files": [
+          "src/js/ui.ts"
+        ],
+        "createdAt": "2026-12-23T18:19:37.525Z",
+        "reason": "Claude decided: false positive. text-gray-400 colors the file name on the dark panel; bg-indigo-600 only applies to the file: button, whose text is file:text-white (lines 776 and 1516, unchanged since the first commit)."
+      }
+    ]
+  }
+}
