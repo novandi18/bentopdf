@@ -37,7 +37,12 @@ describe('Tool Configuration Arrays', () => {
     });
 
     it('should have the correct number of tools', () => {
-      expect(simpleTools).toHaveLength(7);
+      expect(simpleTools).toHaveLength(9);
+    });
+
+    it('should not load a PDF before it is repaired', () => {
+      expect(simpleTools).toContain('repair-pdf');
+      expect(singlePdfLoadTools).not.toContain('repair-pdf');
     });
 
     it('should not contain any duplicate tools', () => {

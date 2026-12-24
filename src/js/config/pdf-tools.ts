@@ -12,6 +12,8 @@ export const singlePdfLoadTools = [
 export const simpleTools = [
   'encrypt', 'decrypt', 'change-permissions', 'pdf-to-markdown', 'word-to-pdf',
   'excel-to-pdf', 'powerpoint-to-pdf',
+  'repair-pdf', // Not loaded with pdf-lib first, because that rejects damaged files.
+  'linearize-pdf',
 ];
 
 export const multiFileTools = [

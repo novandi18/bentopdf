@@ -1,6 +1,7 @@
 import { showAlert } from '../ui.js';
 import { encryptionOptions, isProtected, runQpdf } from '../utils/qpdf.js';
-import { rejectLongPasswords, saveNewVersion } from './pdf-protection.js';
+import { rejectLongPasswords } from './pdf-protection.js';
+import { saveNewVersion } from './save-new-version.js';
 
 export async function encrypt() {
     const password = (document.getElementById('password-input') as HTMLInputElement).value;

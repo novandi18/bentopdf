@@ -1,6 +1,6 @@
 import { showAlert } from '../ui.js';
 import { runQpdf } from '../utils/qpdf.js';
-import { saveNewVersion } from './pdf-protection.js';
+import { saveNewVersion } from './save-new-version.js';
 
 export async function decrypt() {
     const password = (document.getElementById('password-input') as HTMLInputElement).value;

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { encrypt } from '@/js/logic/encrypt';
 import { decrypt } from '@/js/logic/decrypt';
 import { changePermissions } from '@/js/logic/change-permissions';
+import { linearize } from '@/js/logic/linearize';
 import { isProtected, QpdfFailure, runQpdf } from '@/js/utils/qpdf';
 import { downloadFile } from '@/js/utils/helpers';
 import { hideLoader, showAlert, showLoader } from '@/js/ui';
@@ -26,12 +27,12 @@ const options = () => vi.mocked(runQpdf).mock.calls[0]?.[1];
 const alertTitle = () => vi.mocked(showAlert).mock.calls[0]?.[0];
 
 // -------------------- TESTS --------------------
-describe('PDF protection tools', () => {
+describe('Tools that download a new version of a PDF', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.mocked(isProtected).mockResolvedValue(false);
-    vi.mocked(runQpdf).mockResolvedValue(new Uint8Array([1]));
+    vi.mocked(runQpdf).mockResolvedValue({ pdf: new Uint8Array([1]), wasDamaged: false, stderr: '' });
     state.files = [file];
     document.body.innerHTML = `
       ${['password-input', 'current-password', 'new-user-password', 'new-owner-password'].map((id) => `<input id="${id}">`).join('')}
@@ -72,6 +73,35 @@ describe('PDF protection tools', () => {
     await decrypt();
     expect(options()).toEqual(['--password=secret', '--decrypt']);
     expect(vi.mocked(downloadFile).mock.calls[0][1]).toBe('unlocked-report.pdf');
+  });
+
+  it('should linearize', async () => {
+    await linearize();
+    expect(options()).toEqual(['--linearize']);
+    expect(vi.mocked(downloadFile).mock.calls[0][1]).toBe('linearized-report.pdf');
+    expect(alertTitle()).toBe('Success');
+  });
+
+  it('should send a PDF that needs a password from Linearize to Decrypt', async () => {
+    vi.mocked(runQpdf).mockRejectedValue(new QpdfFailure('password', ''));
+    await linearize();
+    expect(showAlert).toHaveBeenCalledWith('Protected PDF', expect.stringContaining('Decrypt'));
+    expect(downloadFile).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Encrypt', encrypt],
+    ['Decrypt', decrypt],
+    ['Change Permissions', changePermissions],
+    ['Linearize', linearize],
+  ])('%s should mention that the PDF had errors', async (_, tool) => {
+    const NOTE = 'The PDF had errors, so please check the new file, or use Repair PDF first.';
+    type('password-input', 'secret');
+    await tool();
+    expect(showAlert).toHaveBeenLastCalledWith('Success', expect.not.stringContaining(NOTE));
+    vi.mocked(runQpdf).mockResolvedValue({ pdf: new Uint8Array([1]), wasDamaged: true, stderr: '' });
+    await tool();
+    expect(showAlert).toHaveBeenLastCalledWith('Success', expect.stringContaining(NOTE));
   });
 
   it.each([['Encrypt', encrypt], ['Decrypt', decrypt]])('%s should ask for a password', async (_, tool) => {

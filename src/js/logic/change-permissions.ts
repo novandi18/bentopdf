@@ -1,6 +1,7 @@
 import { showAlert } from '../ui.js';
 import { encryptionOptions, runQpdf } from '../utils/qpdf.js';
-import { rejectLongPasswords, saveNewVersion } from './pdf-protection.js';
+import { rejectLongPasswords } from './pdf-protection.js';
+import { saveNewVersion } from './save-new-version.js';
 
 export async function changePermissions() {
     const getValue = (id: string) => (document.getElementById(id) as HTMLInputElement).value;

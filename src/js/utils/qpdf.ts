@@ -1,5 +1,6 @@
 import { createQpdf, QpdfError } from '@mssio/qpdf-wasm';
-import type { Qpdf } from '@mssio/qpdf-wasm';
+import type { PdfInput, Qpdf } from '@mssio/qpdf-wasm';
+import { findInFile, rebuildPdf } from './pdf-rebuild.js';
 
 export class QpdfFailure extends Error {
     constructor(public reason: 'load' | 'password' | 'document', message: string) {
@@ -18,7 +19,7 @@ export type Permissions = {
 };
 
 const SUCCESS = 0;
-const SUCCESS_WITH_WARNINGS = 3; // For example after repairing a damaged file.
+const SUCCESS_WITH_WARNINGS = 3; // It repaired a damaged file.
 
 /** Starts qpdf in a worker. Stopping it afterwards also frees its copies of the file and the passwords. */
 async function withQpdf<T>(work: (qpdf: Qpdf) => Promise<T>) {
@@ -46,17 +47,58 @@ export async function isProtected(file: File) {
     }
 }
 
-/** Writes a new version of a PDF. The options are those of the qpdf command line. */
+async function run(qpdf: Qpdf, file: PdfInput, options: string[]) {
+    const { exitCode, stderr, files } = await qpdf.run(
+        [...options, 'input.pdf', 'output.pdf'],
+        { files: { 'input.pdf': file } },
+    );
+    if (exitCode !== SUCCESS && exitCode !== SUCCESS_WITH_WARNINGS) {
+        throw new QpdfFailure(/: invalid password$/m.test(stderr) ? 'password' : 'document', stderr);
+    }
+    return { pdf: files['output.pdf'], wasDamaged: exitCode === SUCCESS_WITH_WARNINGS, stderr };
+}
+
+/**
+ * Writes a new version of a PDF. The options are those of the qpdf command line.
+ * A damaged PDF is repaired if possible, but some of its contents may be lost.
+ */
 export async function runQpdf(file: File, options: string[]) {
+    return withQpdf(qpdf => run(qpdf, file, options));
+}
+
+async function hasMatch(file: Blob, pattern: RegExp) {
+    for await (const _ of findInFile(file, pattern)) return true;
+    return false;
+}
+
+/** Recovers as much of a damaged PDF as possible. An intact PDF keeps its contents. */
+export async function repairPdf(file: File) {
     return withQpdf(async qpdf => {
-        const { exitCode, stderr, files } = await qpdf.run(
-            [...options, 'input.pdf', 'output.pdf'],
-            { files: { 'input.pdf': file } },
-        );
-        if (exitCode !== SUCCESS && exitCode !== SUCCESS_WITH_WARNINGS) {
-            throw new QpdfFailure(/: invalid password$/m.test(stderr) ? 'password' : 'document', stderr);
+        // Listing all pages again also repairs a damaged list of pages.
+        const repair = (input: Blob) => run(qpdf, input, ['--pages', '.', '1-z', '--']);
+        const first = await repair(file).catch((e: unknown) => {
+            if (e instanceof QpdfFailure) return e;
+            throw e;
+        });
+        const log = first instanceof QpdfFailure ? first.message : first.stderr;
+
+        let result = first;
+        if (log) {
+            const wasEncrypted = await hasMatch(file, /\/Filter\s*\/Standard\b/g);
+            if (!wasEncrypted && log.includes('Attempting to reconstruct cross-reference table')) {
+                const rebuilt = await rebuildPdf(file);
+                if (rebuilt) result = await repair(rebuilt).catch(() => first);
+            }
+            // Without the lost key, encrypted pages would only be blank or unreadable.
+            if (wasEncrypted && !(result instanceof QpdfFailure) && !(await qpdf.info(new Blob([result.pdf]))).encrypted) {
+                throw new QpdfFailure('document', 'The encryption key of the PDF is lost.');
+            }
         }
-        return files['output.pdf'];
+        if (result instanceof QpdfFailure) throw result;
+
+        const { pdf, wasDamaged, stderr } = result;
+        const lostPages = stderr.match(/Pages tree includes non-dictionary object/g)?.length ?? 0;
+        return { pdf, wasDamaged, lostPages };
     });
 }
 

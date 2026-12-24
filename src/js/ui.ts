@@ -263,6 +263,15 @@ const createFileInputHTML = (options = {}) => {
     `;
 };
 
+/** The panel that showPreview in pdf-preview.ts fills. */
+const createPreviewPanelHTML = () => `
+            <div class="p-4 bg-gray-900 border border-gray-700 rounded-lg">
+                <h3 class="text-lg font-semibold text-white mb-2">Preview</h3>
+                <p id="pdf-preview-text" class="text-gray-300"></p>
+                <div id="pdf-preview-pages" role="region" tabindex="0" aria-label="Page previews" class="mt-4 h-[60vh] overflow-y-auto space-y-4 p-4 bg-gray-800 border border-gray-700 rounded-lg"></div>
+            </div>
+`;
+
 const createOfficeToPdfHTML = ({ id, title, description, accept, hint, options = '' }: Record<string, string>) => `
         <h2 class="text-2xl font-bold text-white mb-4">${title}</h2>
         <p class="mb-6 text-gray-400">${description} Check the result in the preview, then download it.</p>
@@ -271,12 +280,7 @@ const createOfficeToPdfHTML = ({ id, title, description, accept, hint, options =
         <div id="file-display-area" class="mt-4 space-y-2"></div>
 
         <div id="${id}-options" class="hidden mt-6 space-y-4">${options}
-            <div class="p-4 bg-gray-900 border border-gray-700 rounded-lg">
-                <h3 class="text-lg font-semibold text-white mb-2">Preview</h3>
-                <p id="office-preview-text" class="text-gray-300"></p>
-                <div id="office-preview-pages" role="region" tabindex="0" aria-label="Page previews" class="mt-4 h-[60vh] overflow-y-auto space-y-4 p-4 bg-gray-800 border border-gray-700 rounded-lg"></div>
-            </div>
-
+            ${createPreviewPanelHTML()}
             <button id="process-btn" class="btn-gradient w-full mt-6">Download PDF</button>
         </div>
     `;
@@ -418,6 +422,30 @@ export const toolTemplates = {
                 <input type="password" id="password-input" class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-2.5" placeholder="Enter the current password">
             </div>
             <button id="process-btn" class="btn-gradient w-full mt-6">Decrypt & Download</button>
+        </div>
+    `,
+    'repair-pdf': () => `
+        <h2 class="text-2xl font-bold text-white mb-4">Repair PDF</h2>
+        <p class="mb-6 text-gray-400">Recover as much as possible from a PDF that is damaged or was not downloaded completely. Check the result in the preview, then download it.</p>
+        ${createFileInputHTML()}
+        <div id="file-display-area" class="mt-4 space-y-2"></div>
+
+        <div id="repair-pdf-options" class="hidden mt-6 space-y-4">
+            ${createPreviewPanelHTML()}
+            <button id="process-btn" class="btn-gradient w-full mt-6">Download Repaired PDF</button>
+        </div>
+    `,
+    'linearize-pdf': () => `
+        <h2 class="text-2xl font-bold text-white mb-4">Linearize PDF</h2>
+        <p class="mb-6 text-gray-400">Prepare a PDF for the web, so that viewers can show its first page before the whole file is downloaded. Also known as "Fast Web View".</p>
+        ${createFileInputHTML()}
+        <div id="file-display-area" class="mt-4 space-y-2"></div>
+        <div id="linearize-pdf-options" class="hidden space-y-4 mt-6">
+            <div class="p-4 bg-gray-900 border border-yellow-500/30 text-yellow-200 rounded-lg">
+                <h3 class="font-semibold text-base mb-2">Important Note</h3>
+                <p class="text-sm text-gray-400">Do this last, because changing or encrypting the PDF afterwards undoes it. The effect depends on the viewer, because some always wait for the whole file.</p>
+            </div>
+            <button id="process-btn" class="btn-gradient w-full mt-6">Linearize & Download</button>
         </div>
     `,
     organize: () => `

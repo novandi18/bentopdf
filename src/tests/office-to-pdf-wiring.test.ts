@@ -62,7 +62,7 @@ describe('Office to PDF uploads', () => {
         expect(document.getElementById('loader-modal').classList.contains('hidden')).toBe(true);
       });
       expect(value).toBe(''); // Browsers only report the same file again once this is empty.
-      expect(document.querySelectorAll('#office-preview-pages > div')).toHaveLength(1);
+      expect(document.querySelectorAll('#pdf-preview-pages > div')).toHaveLength(1);
     }
     expect((document.getElementById('process-btn') as HTMLButtonElement).disabled).toBe(false);
   }, 30000);

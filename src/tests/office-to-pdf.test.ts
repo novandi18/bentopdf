@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { downloadConvertedPdf, setupOfficeToPdfTool } from '@/js/logic/office-to-pdf';
+import { setupOfficeToPdfTool } from '@/js/logic/office-to-pdf';
+import { downloadPreviewedPdf } from '@/js/utils/pdf-preview';
 import type { OfficeToolId } from '@/js/logic/office-to-pdf';
 import { ConversionError, convertDocument, disposeLibreOffice } from '@/js/utils/libreoffice';
 import * as ui from '@/js/ui';
@@ -47,8 +48,8 @@ vi.mock('@/js/utils/helpers', async (importOriginal) => ({
 const byId = (id: string) => document.getElementById(id);
 const isPanelHidden = () => byId('word-to-pdf-options').classList.contains('hidden');
 const isFocused = (id: string) => document.activeElement === byId(id);
-const pageHolders = () => byId('office-preview-pages').children;
-const canvasCount = () => document.querySelectorAll('#office-preview-pages canvas').length;
+const pageHolders = () => byId('pdf-preview-pages').children;
+const canvasCount = () => document.querySelectorAll('#pdf-preview-pages canvas').length;
 
 let notify: (isIntersecting: boolean, page: number) => void;
 global.IntersectionObserver = vi.fn().mockImplementation((callback) => {
@@ -81,8 +82,8 @@ function showTool(toolId: OfficeToolId, options = '') {
       <input id="file-input" type="file" />
       <div id="${toolId}-options">
         ${options}
-        <p id="office-preview-text"></p>
-        <div id="office-preview-pages"></div>
+        <p id="pdf-preview-text"></p>
+        <div id="pdf-preview-pages"></div>
       </div>
     </div>
   `;
@@ -112,7 +113,7 @@ describe('Office to PDF tools', () => {
   it('should preview every page of the converted document', async () => {
     await upload('report.docx');
 
-    expect(byId('office-preview-text').textContent).toBe('2 pages, 2 KB');
+    expect(byId('pdf-preview-text').textContent).toBe('2 pages, 2 KB');
     expect(pageHolders()).toHaveLength(2);
     expect((pageHolders()[0] as HTMLElement).getAttribute('aria-label')).toBe('Page 1');
     expect(isPanelHidden()).toBe(false);
@@ -172,7 +173,7 @@ describe('Office to PDF tools', () => {
 
   it('should download the PDF under the name of the document', async () => {
     await upload('Laporan v1.2 final.DOCX');
-    downloadConvertedPdf();
+    downloadPreviewedPdf();
 
     const [blob, fileName] = vi.mocked(helpers.downloadFile).mock.calls[0];
     expect(fileName).toBe('Laporan v1.2 final.pdf');
@@ -215,10 +216,10 @@ describe('Office to PDF tools', () => {
     await upload('first.docx');
     pdf.numPages = 1;
     await upload('second.odt');
-    downloadConvertedPdf();
+    downloadPreviewedPdf();
 
     expect(pageHolders()).toHaveLength(1);
-    expect(byId('office-preview-text').textContent).toBe('1 page, 2 KB');
+    expect(byId('pdf-preview-text').textContent).toBe('1 page, 2 KB');
     expect(pdf.destroy).toHaveBeenCalledTimes(1);
     expect(vi.mocked(helpers.downloadFile).mock.calls[0][1]).toBe('second.pdf');
   });
@@ -227,7 +228,7 @@ describe('Office to PDF tools', () => {
     await upload('first.docx');
     vi.mocked(convertDocument).mockRejectedValue(new ConversionError('document', 'details'));
     await upload('broken.docx');
-    downloadConvertedPdf();
+    downloadPreviewedPdf();
 
     expect(helpers.downloadFile).not.toHaveBeenCalled();
   });
@@ -273,7 +274,7 @@ describe('Office to PDF tools', () => {
       const file = office(start, name);
       await convert(file);
       expect(vi.mocked(convertDocument).mock.calls).toEqual([[file, ui.showLoader]]);
-      expect(byId('office-preview-text').textContent).toBe('2 pages, 2 KB');
+      expect(byId('pdf-preview-text').textContent).toBe('2 pages, 2 KB');
     });
 
     it('should not print the raw contents of a file that is something else', async () => {
@@ -354,7 +355,7 @@ describe('Office to PDF tools', () => {
 
       expect(spreadsheet.csvToXlsx).toHaveBeenCalledWith(file);
       expect(conversions()).toEqual([['workbook.xlsx', toPdf]]);
-      downloadConvertedPdf();
+      downloadPreviewedPdf();
       expect(vi.mocked(helpers.downloadFile).mock.calls[0][1]).toBe('data.pdf');
     });
 

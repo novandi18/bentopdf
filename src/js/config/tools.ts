@@ -93,6 +93,8 @@ export const categories = [
         name: 'Optimize & Repair',
         tools: [
             { id: 'compress', name: 'Compress PDF', icon: 'zap', subtitle: 'Reduce the file size of your PDF.' },
+            { id: 'repair-pdf', name: 'Repair PDF', icon: 'wrench', subtitle: 'Recover a damaged or incomplete PDF.' },
+            { id: 'linearize-pdf', name: 'Linearize PDF', icon: 'gauge', subtitle: 'Optimize a PDF for fast web viewing.' },
             { id: 'fix-dimensions', name: 'Fix Page Size', icon: 'ruler-dimension-line', subtitle: 'Standardize all pages to a uniform size.' },
             { id: 'page-dimensions', name: 'Page Dimensions', icon: 'ruler', subtitle: 'Analyze page size, orientation, and units.' },
         ]

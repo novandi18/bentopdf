@@ -70,7 +70,8 @@ BentoPDF offers a comprehensive suite of tools to handle all your PDF needs.
 | Tool Name | Description |
 | :--- | :--- |
 | **Compress PDF** | Reduce file size while maintaining quality. |
-| **Repair PDF** | Attempt to repair and recover data from a corrupted PDF. |
+| **Repair PDF** | Recover the pages of a damaged or incomplete PDF, and check them in a preview. |
+| **Linearize PDF** | Prepare a PDF for the web, so that viewers that support it show the first page before the whole file is downloaded. |
 | **Encrypt PDF** | Add a password to protect your PDF from unauthorized access (AES-256). Text, links, and forms are kept. |
 | **Decrypt PDF** | Remove password protection from a PDF (password required). |
 | **Change Permissions**| Set or modify user permissions for printing, copying, and editing. |
@@ -197,7 +198,6 @@ BentoPDF was originally built using **HTML**, **CSS**, and **vanilla JavaScript*
 -   **Sanitize PDF**: Remove potentially malicious content like scripts from PDFs.
 -   **Convert to PDF/A**: Convert PDFs to the PDF/A archival format.
 -   **Edit PDF Content**: Directly edit text and other content within your PDF.
--   **Linearize PDF**: Optimize PDFs for fast web viewing.
 
 Contributions and discussions on the roadmap are welcome! Join the conversation via [Discord](https://discord.gg/q42xWQmJ).
 
@@ -222,7 +222,7 @@ BentoPDF wouldn’t be possible without the amazing open-source tools and librar
 
 - **[PDFLib.js](https://pdf-lib.js.org/)** – For enabling powerful client-side PDF manipulation.  
 - **[PDF.js](https://mozilla.github.io/pdf.js/)** – For the robust PDF rendering engine in the browser.  
-- **[qpdf](https://github.com/qpdf/qpdf)** and **[qpdf-wasm](https://github.com/mssio/qpdf-wasm)** – For encrypting and decrypting PDFs without changing their contents.  
+- **[qpdf](https://github.com/qpdf/qpdf)** and **[qpdf-wasm](https://github.com/mssio/qpdf-wasm)** – For encrypting, decrypting, repairing, and linearizing PDFs without changing their contents.  
 - **[EmbedPDF](https://github.com/embedpdf/embed-pdf-viewer)** – For seamless PDF embedding in web pages.  
 - **[Tesseract.js](https://tesseract.projectnaptha.com/)** – For recognizing text in scanned documents.  
 - **[Cropper.js](https://fengyuanchen.github.io/cropperjs/)** – For intuitive image cropping functionality.  
