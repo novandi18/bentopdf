@@ -54,7 +54,9 @@ BentoPDF offers a comprehensive suite of tools to handle all your PDF needs.
 | **Image to PDF** | Convert JPG, PNG, WebP, SVG, BMP, HEIC, and TIFF images to PDF. |
 | **Markdown to PDF** | Convert `.md` files into professional PDF documents. |
 | **Text to PDF** | Convert plain text files into a PDF. |
-| **Word to PDF** | Convert DOC, DOCX, ODT, and RTF documents to PDF with selectable text. Needs [HTTPS or localhost](#-word-to-pdf-requirements). |
+| **Word to PDF** | Convert DOC, DOCX, ODT, and RTF documents to PDF with selectable text. Needs [HTTPS or localhost](#-word-excel-and-powerpoint-to-pdf-requirements). |
+| **Excel to PDF** | Convert XLS, XLSX, XLSM, ODS, and CSV files to PDF, with all columns on one page or with the print settings of the file. Needs [HTTPS or localhost](#-word-excel-and-powerpoint-to-pdf-requirements). |
+| **PowerPoint to PDF** | Convert PPT, PPTX, and ODP presentations to PDF, with one slide per page. Needs [HTTPS or localhost](#-word-excel-and-powerpoint-to-pdf-requirements). |
 
 ### Convert from PDF
 | Tool Name | Description |
@@ -139,9 +141,9 @@ This is the fastest way to try BentoPDF without setting up a development environ
     ```
     This ensures your latest changes are applied inside the container
 
-### 📄 Word to PDF Requirements
+### 📄 Word, Excel, and PowerPoint to PDF Requirements
 
-Word to PDF runs LibreOffice in the browser. Documents are never uploaded, but there are two requirements for self-hosting:
+These tools run LibreOffice in the browser. Documents are never uploaded, but there are two requirements for self-hosting:
 
 -   **Open BentoPDF over HTTPS or on `localhost`.** Browsers do not allow this converter on plain HTTP addresses such as `http://192.168.1.10:3000`. Use a reverse proxy with a certificate. All other tools keep working without HTTPS.
 -   **Send these headers** if you use your own web server. The Docker image and the Vite server already do.
@@ -150,7 +152,7 @@ Word to PDF runs LibreOffice in the browser. Documents are never uploaded, but t
     Cross-Origin-Embedder-Policy: require-corp
     ```
 
-The converter is about 80 MB. It is only downloaded when someone uses the tool, or adds it in the **Offline** dialog, and is then stored in their browser.
+The converter is about 80 MB. It is only downloaded when someone uses one of these tools, or adds it in the **Offline** dialog, and is then stored in their browser.
 
 ### 📴 Offline Use & Installation
 
@@ -159,7 +161,7 @@ A service worker saves BentoPDF in the browser on the first visit. After that, i
 | Part | Size | Saved |
 | :--- | :--- | :--- |
 | All tools, including PDF Editor and the OCR engine | about 6 MB | On the first visit |
-| Word to PDF converter | about 80 MB | On first use, or in the **Offline** dialog |
+| Converter for Word, Excel, and PowerPoint files | about 80 MB | On first use, or in the **Offline** dialog |
 | OCR languages | up to 6 MB each | On first use, or in the **Offline** dialog |
 
 When you host BentoPDF yourself:
@@ -224,7 +226,7 @@ BentoPDF wouldn’t be possible without the amazing open-source tools and librar
 - **[EmbedPDF](https://github.com/embedpdf/embed-pdf-viewer)** – For seamless PDF embedding in web pages.  
 - **[Tesseract.js](https://tesseract.projectnaptha.com/)** – For recognizing text in scanned documents.  
 - **[Cropper.js](https://fengyuanchen.github.io/cropperjs/)** – For intuitive image cropping functionality.  
-- **[LibreOffice](https://www.libreoffice.org/)** and **[libreoffice-document-converter](https://github.com/matbeedotcom/libreoffice-document-converter)** (MPL-2.0) – For converting Word documents in the browser.  
+- **[LibreOffice](https://www.libreoffice.org/)** and **[libreoffice-document-converter](https://github.com/matbeedotcom/libreoffice-document-converter)** (MPL-2.0) – For converting Word, Excel, and PowerPoint files in the browser.  
 - **[Vite](https://vitejs.dev/)** – For lightning-fast development and build tooling.  
 - **[Vite PWA](https://vite-pwa-org.netlify.app/)** and **[Workbox](https://developer.chrome.com/docs/workbox)** – For offline support.  
 - **[Tailwind CSS](https://tailwindcss.com/)** – For rapid, flexible, and beautiful UI styling.  

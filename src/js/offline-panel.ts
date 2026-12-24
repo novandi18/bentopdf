@@ -142,13 +142,13 @@ async function saveWordPack() {
         console.error(e);
         return CONNECTION_FAILED;
     });
-    await finish(wordNote || 'Word to PDF is saved on this device', ['word-pack-remove', 'word-pack-download']);
+    await finish(wordNote || 'The document converter is saved on this device', ['word-pack-remove', 'word-pack-download']);
 }
 
 async function removeWordPack() {
     wordNote = '';
     await removeLibreOffice();
-    await finish('Word to PDF was removed', ['word-pack-download']);
+    await finish('The document converter was removed', ['word-pack-download']);
 }
 
 async function saveLanguage() {

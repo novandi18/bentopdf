@@ -11,6 +11,7 @@ export const singlePdfLoadTools = [
 
 export const simpleTools = [
   'encrypt', 'decrypt', 'change-permissions', 'pdf-to-markdown', 'word-to-pdf',
+  'excel-to-pdf', 'powerpoint-to-pdf',
 ];
 
 export const multiFileTools = [

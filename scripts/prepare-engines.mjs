@@ -1,6 +1,6 @@
-// Copies the WebAssembly engines used by the Word to PDF (LibreOffice) and OCR
-// (Tesseract) tools from node_modules into public/, so that they are served by the
-// app itself. Runs before `npm run dev` and `npm run build`.
+// Copies the WebAssembly engines used by the Word, Excel, and PowerPoint to PDF
+// (LibreOffice) and OCR (Tesseract) tools from node_modules into public/, so that they
+// are served by the app itself. Runs before `npm run dev` and `npm run build`.
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';

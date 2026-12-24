@@ -48,6 +48,8 @@ export const categories = [
             // { id: 'md-to-pdf', name: 'Markdown to PDF', icon: 'file-text', subtitle: 'Convert a Markdown file into a PDF.' },
             // { id: 'scan-to-pdf', name: 'Scan to PDF', icon: 'camera', subtitle: 'Use your camera to create a scanned PDF.' },
             { id: 'word-to-pdf', name: 'Word to PDF', icon: 'file-text', subtitle: 'Convert DOC, DOCX, ODT, and RTF files to PDF.' },
+            { id: 'excel-to-pdf', name: 'Excel to PDF', icon: 'file-spreadsheet', subtitle: 'Convert XLSX, XLS, ODS, and CSV files to PDF.' },
+            { id: 'powerpoint-to-pdf', name: 'PowerPoint to PDF', icon: 'presentation', subtitle: 'Convert PPTX, PPT, and ODP files to PDF.' },
         ]
     },
     {

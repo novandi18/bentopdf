@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 
 // Runs the real page markup, tool template and upload handler. Only the
 // LibreOffice engine and pdf.js are replaced.
-const convertToPdf = vi.hoisted(() => {
+const convertDocument = vi.hoisted(() => {
   // Some of the tools create these as soon as they are imported.
   globalThis.Worker = class {} as any;
   URL.createObjectURL = () => 'blob:mock';
@@ -13,7 +13,7 @@ const convertToPdf = vi.hoisted(() => {
 
 vi.mock('@/js/utils/libreoffice', () => ({
   ConversionError: class extends Error {},
-  convertToPdf,
+  convertDocument,
   disposeLibreOffice: vi.fn(),
 }));
 
@@ -28,30 +28,41 @@ vi.mock('pdfjs-dist', () => ({
   }),
 }));
 
-describe('Word to PDF upload', () => {
-  it('should convert after an upload, and again when the same file is picked', async () => {
+describe('Office to PDF uploads', () => {
+  it.each([
+    ['word-to-pdf', 'report.docx', 'A single DOC, DOCX, ODT, or RTF file'],
+    ['excel-to-pdf', 'report.xls', 'A single XLS, XLSX, XLSM, ODS, or CSV file'],
+    ['powerpoint-to-pdf', 'report.ppt', 'A single PPT, PPTX, or ODP file'],
+  ])('should convert after an upload to %s, and again when the same file is picked', async (toolId, fileName, hint) => {
+    vi.clearAllMocks();
+    vi.resetModules(); // The modules hold on to elements of the page.
     window.scrollTo = vi.fn();
-    convertToPdf.mockImplementation(async () => new Uint8Array(8));
+    convertDocument.mockImplementation(async () => new Uint8Array(8));
     document.documentElement.innerHTML = readFileSync('index.html', 'utf8');
     const { setupToolInterface } = await import('@/js/handlers/toolSelectionHandler');
 
-    setupToolInterface('word-to-pdf');
-    expect(convertToPdf).not.toHaveBeenCalled();
-    expect(document.getElementById('drop-zone').textContent).toContain('A single DOC, DOCX, ODT, or RTF file');
+    setupToolInterface(toolId);
+    const layout = document.getElementById('sheet-layout') as HTMLSelectElement;
+    expect(Boolean(layout)).toBe(toolId === 'excel-to-pdf');
+    if (layout) layout.value = 'file'; // The other layouts need a real workbook.
+    expect(convertDocument).not.toHaveBeenCalled();
+    expect(document.getElementById('drop-zone').textContent).toContain(hint);
 
     const input = document.getElementById('file-input') as HTMLInputElement;
-    let value = 'C:\\fakepath\\report.docx';
+    const file = new File(['content'], fileName);
+    file.slice = () => ({ arrayBuffer: async () => new ArrayBuffer(4) }) as Blob; // jsdom cannot read files.
+    let value = `C:\\fakepath\\${fileName}`;
     Object.defineProperty(input, 'value', { get: () => value, set: (next) => (value = next) });
-    Object.defineProperty(input, 'files', { get: () => [new File(['content'], 'report.docx')] });
+    Object.defineProperty(input, 'files', { get: () => [file] });
 
     for (const count of [1, 2]) {
       input.dispatchEvent(new Event('change'));
       await vi.waitFor(() => {
-        expect(convertToPdf).toHaveBeenCalledTimes(count);
+        expect(convertDocument).toHaveBeenCalledTimes(count);
         expect(document.getElementById('loader-modal').classList.contains('hidden')).toBe(true);
       });
       expect(value).toBe(''); // Browsers only report the same file again once this is empty.
-      expect(document.querySelectorAll('#word-preview-pages > div')).toHaveLength(1);
+      expect(document.querySelectorAll('#office-preview-pages > div')).toHaveLength(1);
     }
     expect((document.getElementById('process-btn') as HTMLButtonElement).disabled).toBe(false);
   }, 30000);

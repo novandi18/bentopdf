@@ -280,7 +280,7 @@ describe('Offline dialog', () => {
       expect(text('word-pack-note')).toBe('Saved on this device');
       expect(isShown('word-pack-download')).toBe(false);
       expect(storage.persist).toHaveBeenCalledTimes(1);
-      expect(text('offline-announcer')).toBe('Word to PDF is saved on this device');
+      expect(text('offline-announcer')).toBe('The document converter is saved on this device');
       expect(document.activeElement.id).toBe('word-pack-remove');
     });
 

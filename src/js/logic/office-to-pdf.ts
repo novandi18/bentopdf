@@ -1,16 +1,36 @@
 import { showLoader, hideLoader, showAlert } from '../ui.js';
 import { downloadFile, formatBytes } from '../utils/helpers.js';
-import { ConversionError, convertToPdf, disposeLibreOffice } from '../utils/libreoffice.js';
-import type { ConversionFailure } from '../utils/libreoffice.js';
+import { ConversionError, convertDocument, disposeLibreOffice } from '../utils/libreoffice.js';
+import type { ConversionFailure, ProgressCallback } from '../utils/libreoffice.js';
+import { csvToXlsx, fitColumns, fitOdsColumns } from '../utils/spreadsheet.js';
 import { state } from '../state.js';
 import { isOutdated } from '../pwa.js';
 import * as pdfjsLib from 'pdfjs-dist';
 
-const SUPPORTED_EXTENSIONS = ['doc', 'docx', 'odt', 'rtf'];
+const TOOLS = {
+    'word-to-pdf': {
+        app: 'Word',
+        extensions: ['doc', 'docx', 'odt', 'rtf'],
+        formats: 'DOC, DOCX, ODT, or RTF',
+        convert: convertDocument,
+    },
+    'excel-to-pdf': {
+        app: 'Excel',
+        extensions: ['xls', 'xlsx', 'xlsm', 'ods', 'csv'],
+        formats: 'XLS, XLSX, XLSM, ODS, or CSV',
+        convert: convertSpreadsheet,
+    },
+    'powerpoint-to-pdf': {
+        app: 'PowerPoint',
+        extensions: ['ppt', 'pptx', 'odp'],
+        formats: 'PPT, PPTX, or ODP',
+        convert: convertPresentation,
+    },
+};
+export type OfficeToolId = keyof typeof TOOLS;
 
-const FAILURE_ALERTS: Record<Exclude<ConversionFailure, 'unsupported'>, [title: string, message: string]> = {
+const FAILURE_ALERTS: Record<Exclude<ConversionFailure, 'unsupported' | 'document'>, [title: string, message: string]> = {
     download: ['Download Failed', 'The converter could not be downloaded. Please check your connection and try again.'],
-    document: ['Could Not Open Document', 'The file may be corrupted, password-protected, or too large for the available memory. Try opening it in Word and saving a new copy without a password.'],
     timeout: ['Conversion Took Too Long', 'The conversion was stopped because it took too long. Try a smaller document, or use a faster device.'],
     engine: ['Converter Stopped', 'The converter stopped working, most likely because it ran out of memory. Close some tabs, or try a device with more memory.'],
 };
@@ -34,11 +54,62 @@ function closeTool() {
     disposeLibreOffice();
 }
 
-function showFailure(error: unknown) {
+type FileKind = 'zip' | 'old-office' | 'other';
+
+/** LibreOffice turns any file it does not recognize into a PDF full of its raw contents. */
+async function readKind(file: File): Promise<FileKind> {
+    const start = [...new Uint8Array(await file.slice(0, 4).arrayBuffer())].join();
+    if (start === '80,75,3,4') return 'zip'; // DOCX, XLSX, PPTX, and OpenDocument files.
+    if (start === '208,207,17,224') return 'old-office'; // Also used for new files with a password.
+    return 'other';
+}
+
+async function checkKind(file: File) {
+    const kind = await readKind(file);
+    // Old formats are not checked, because many programs save web pages or plain text as XLS.
+    if (kind === 'other' && !/\.(xls|ppt)$/i.test(file.name)) {
+        throw new ConversionError('document', 'The contents do not match the file extension.');
+    }
+    return kind;
+}
+
+async function convertPresentation(file: File, onProgress: ProgressCallback) {
+    await checkKind(file);
+    return convertDocument(file, onProgress);
+}
+
+async function convertSpreadsheet(file: File, onProgress: ProgressCallback) {
+    const layout = (document.getElementById('sheet-layout') as HTMLSelectElement).value;
+    const { language } = navigator;
+    const asXlsx = (data: BlobPart) => new File([data], 'workbook.xlsx');
+
+    let workbook = file;
+    if (/\.csv$/i.test(file.name)) workbook = asXlsx(await csvToXlsx(file));
+    const kind = await checkKind(workbook);
+
+    if (layout !== 'file') {
+        const isLandscape = layout === 'landscape';
+        const isOds = /\.ods$/i.test(file.name);
+        const fittedOds = isOds && kind === 'zip' && await fitOdsColumns(workbook, isLandscape);
+        if (fittedOds) {
+            workbook = new File([fittedOds], 'workbook.ods');
+        } else {
+            if (isOds || kind !== 'zip') {
+                workbook = asXlsx(new Uint8Array(await convertDocument(workbook, onProgress, { format: 'xlsx', language })));
+            }
+            workbook = asXlsx(await fitColumns(workbook, isLandscape));
+        }
+    }
+    return convertDocument(workbook, onProgress, { language });
+}
+
+function showFailure(error: unknown, app: string) {
     console.error(error);
     const reason = error instanceof ConversionError ? error.reason : 'document';
     if (reason === 'download' && isOutdated()) {
         showAlert('Reload Needed', 'BentoPDF was updated. Please reload the page, then try again.');
+    } else if (reason === 'document') {
+        showAlert('Could Not Open Document', `The file may be corrupted, password-protected, or too large for the available memory. Try opening it in ${app} and saving a new copy without a password.`);
     } else if (reason !== 'unsupported') {
         showAlert(...FAILURE_ALERTS[reason]);
     } else if (!window.isSecureContext) {
@@ -67,7 +138,7 @@ async function renderPage(holder: HTMLElement, pageNum: number) {
 
 /** Lists all pages, but only keeps the ones near the visible area rendered. */
 async function showPreview(pdfBytes: Uint8Array) {
-    const container = document.getElementById('word-preview-pages');
+    const container = document.getElementById('office-preview-pages');
     previewDoc = await pdfjsLib.getDocument({ data: pdfBytes }).promise;
 
     pageObserver = new IntersectionObserver(entries => {
@@ -97,20 +168,23 @@ async function showPreview(pdfBytes: Uint8Array) {
     }
 }
 
-export async function setupWordToPdfTool() {
-    const optionsPanel = document.getElementById('word-to-pdf-options');
-    const container = document.getElementById('word-preview-pages');
+/** Converts the uploaded file. Runs again for every upload, and when the page layout changes. */
+export async function setupOfficeToPdfTool(toolId: OfficeToolId, isLayoutChange = false) {
+    const { app, extensions, formats, convert } = TOOLS[toolId];
+    const optionsPanel = document.getElementById(`${toolId}-options`);
+    const container = document.getElementById('office-preview-pages');
+    const layoutSelect = document.getElementById('sheet-layout'); // Only in Excel to PDF.
 
-    // This runs again for every uploaded file, so the last result goes first.
     clearResult();
     container.textContent = '';
-    optionsPanel.classList.add('hidden');
+    optionsPanel.classList.toggle('hidden', !isLayoutChange);
     document.getElementById('back-to-grid')?.addEventListener('click', closeTool, { once: true });
+    if (layoutSelect) layoutSelect.onchange = () => setupOfficeToPdfTool(toolId, true);
 
     const file: File = state.files[0];
     const [, baseName, extension] = file.name.match(/^(.*)\.([^.]+)$/) || [];
-    if (!SUPPORTED_EXTENSIONS.includes(extension?.toLowerCase())) {
-        showAlert('Unsupported File', 'Please upload a DOC, DOCX, ODT, or RTF file.');
+    if (!extensions.includes(extension?.toLowerCase())) {
+        showAlert('Unsupported File', `Please upload a ${formats} file.`);
         return;
     }
 
@@ -120,7 +194,7 @@ export async function setupWordToPdfTool() {
     toolInterface.inert = true;
     showLoader('Loading converter...');
     try {
-        const pdfBytes = await convertToPdf(file, showLoader);
+        const pdfBytes = await convert(file, showLoader);
         // Copied into the blob first, because pdf.js takes over the original bytes.
         const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
         // The panel has to be visible for the pages to be measured and rendered.
@@ -128,18 +202,20 @@ export async function setupWordToPdfTool() {
         await showPreview(pdfBytes);
 
         const pageCount = previewDoc.numPages;
-        document.getElementById('word-preview-text').textContent =
+        document.getElementById('office-preview-text').textContent =
             `${pageCount} ${pageCount === 1 ? 'page' : 'pages'}, ${formatBytes(blob.size)}`;
         container.scrollTop = 0;
         convertedPdf = { blob, fileName: `${baseName}.pdf` };
     } catch (e) {
         clearResult();
         optionsPanel.classList.add('hidden');
-        showFailure(e);
+        showFailure(e, app);
     } finally {
         hideLoader();
         toolInterface.inert = false;
-        document.getElementById('file-input')?.focus({ preventScroll: true });
+        const isPanelShown = !optionsPanel.classList.contains('hidden');
+        const control = isLayoutChange && isPanelShown ? layoutSelect : document.getElementById('file-input');
+        control?.focus({ preventScroll: true });
     }
 }
 

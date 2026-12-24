@@ -4,8 +4,8 @@ import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import { VitePWA } from 'vite-plugin-pwa';
 import { resolve } from 'path';
 
-// LibreOffice (Word to PDF) needs threads, which browsers only allow on
-// cross-origin isolated pages. Keep in sync with nginx.conf.
+// LibreOffice (Word, Excel, and PowerPoint to PDF) needs threads, which browsers only
+// allow on cross-origin isolated pages. Keep in sync with nginx.conf.
 const isolationHeaders = {
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Embedder-Policy': 'require-corp',

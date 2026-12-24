@@ -14,9 +14,9 @@ const ALLOWED_IN_CODE = ['https://cdn.jsdelivr.net/npm/@tesseract.js-data/']; //
 
 const LOADING_ELEMENTS = 'link[href], script[src], img[src], iframe[src], source[src], video[src]';
 const read = (path: string) => readFileSync(path, 'utf8');
-// An XML namespace is only a name.
+// XML namespaces are only names.
 const findUrls = (code: string) => (code.match(/https?:\/\/[\w-]+(\.[\w-]+)+[^\s'"`)]*/g) ?? [])
-  .filter((url) => !url.includes('://www.w3.org/'));
+  .filter((url) => !/:\/\/(www\.w3|schemas\.openxmlformats)\.org\//.test(url));
 
 describe('External assets', () => {
   const pages = readdirSync('.').filter((name) => name.endsWith('.html'));

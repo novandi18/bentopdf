@@ -12,7 +12,7 @@ export class ConversionError extends Error {
     }
 }
 
-type ProgressCallback = (message: string) => void;
+export type ProgressCallback = (message: string) => void;
 type Engine = { wasm: Blob; data: Blob };
 
 // Put here by scripts/prepare-engines.mjs.
@@ -226,11 +226,19 @@ async function startEngine(onProgress: ProgressCallback) {
     }
 }
 
+type ConvertOptions = {
+    format?: 'pdf' | 'xlsx';
+    /** Decides how dates are written, and the paper size of sheets that have none. */
+    language?: string;
+};
+
 /**
- * Converts an office document to PDF. The file never leaves the browser.
+ * Converts an office document. The file never leaves the browser.
  * Only one conversion can run at a time, so callers have to block further input.
  */
-export async function convertToPdf(file: File, onProgress: ProgressCallback): Promise<Uint8Array> {
+export async function convertDocument(
+    file: File, onProgress: ProgressCallback, { format = 'pdf', language }: ConvertOptions = {},
+): Promise<Uint8Array> {
     if (!isLibreOfficeSupported()) {
         throw new ConversionError('unsupported', 'The page is not cross-origin isolated.');
     }
@@ -244,7 +252,12 @@ export async function convertToPdf(file: File, onProgress: ProgressCallback): Pr
 
     onProgress('Converting document...');
     try {
-        const result = await guard(converter.convert(input, { outputFormat: 'pdf' }, file.name), CONVERT_TIMEOUT);
+        const result = await guard(converter.convert(input, {
+            outputFormat: format,
+            // The package has no option for the language. But it passes the password on as a
+            // part of LibreOffice's own list of load options, which does have one.
+            ...(language && { password: `,Language=${language}` }),
+        }, file.name), CONVERT_TIMEOUT);
         return result.data;
     } catch (e) {
         if (e instanceof ConversionError) throw e;

@@ -47,7 +47,7 @@ import { changeBackgroundColor } from './change-background-color.js';
 import { changeTextColor, setupTextColorTool } from './change-text-color.js';
 import { setupCompareTool } from './compare-pdfs.js';
 import { setupOcrTool } from './ocr-pdf.js';
-import { downloadConvertedPdf, setupWordToPdfTool } from './word-to-pdf.js';
+import { downloadConvertedPdf, setupOfficeToPdfTool } from './office-to-pdf.js';
 import { applyAndSaveSignatures, setupSignTool } from './sign-pdf.js';
 import { removeAnnotations, setupRemoveAnnotationsTool } from './remove-annotations.js';
 import { setupCropperTool } from './cropper.js';
@@ -106,7 +106,9 @@ export const toolLogic = {
     'change-text-color': { process: changeTextColor, setup: setupTextColorTool },
     'compare-pdfs': { setup: setupCompareTool },
     'ocr-pdf': { setup: setupOcrTool },
-    'word-to-pdf': { process: downloadConvertedPdf, setup: setupWordToPdfTool },
+    'word-to-pdf': { process: downloadConvertedPdf, setup: () => setupOfficeToPdfTool('word-to-pdf') },
+    'excel-to-pdf': { process: downloadConvertedPdf, setup: () => setupOfficeToPdfTool('excel-to-pdf') },
+    'powerpoint-to-pdf': { process: downloadConvertedPdf, setup: () => setupOfficeToPdfTool('powerpoint-to-pdf') },
     'sign-pdf': { process: applyAndSaveSignatures, setup: setupSignTool },
     'remove-annotations': { process: removeAnnotations, setup: setupRemoveAnnotationsTool },
     'cropper': { setup: setupCropperTool },

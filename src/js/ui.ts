@@ -263,6 +263,24 @@ const createFileInputHTML = (options = {}) => {
     `;
 };
 
+const createOfficeToPdfHTML = ({ id, title, description, accept, hint, options = '' }: Record<string, string>) => `
+        <h2 class="text-2xl font-bold text-white mb-4">${title}</h2>
+        <p class="mb-6 text-gray-400">${description} Check the result in the preview, then download it.</p>
+        ${createFileInputHTML({ accept, hint })}
+        <p class="text-xs text-gray-400 mt-2">The first conversion downloads about 80 MB. After that, the converter for Word, Excel, and PowerPoint files is stored in your browser.</p>
+        <div id="file-display-area" class="mt-4 space-y-2"></div>
+
+        <div id="${id}-options" class="hidden mt-6 space-y-4">${options}
+            <div class="p-4 bg-gray-900 border border-gray-700 rounded-lg">
+                <h3 class="text-lg font-semibold text-white mb-2">Preview</h3>
+                <p id="office-preview-text" class="text-gray-300"></p>
+                <div id="office-preview-pages" role="region" tabindex="0" aria-label="Page previews" class="mt-4 h-[60vh] overflow-y-auto space-y-4 p-4 bg-gray-800 border border-gray-700 rounded-lg"></div>
+            </div>
+
+            <button id="process-btn" class="btn-gradient w-full mt-6">Download PDF</button>
+        </div>
+    `;
+
 export const toolTemplates = {
     merge: () => `
     <h2 class="text-2xl font-bold text-white mb-4">Merge PDFs</h2>
@@ -1435,23 +1453,38 @@ compress: () => `
     </div>
 `,
 
-    'word-to-pdf': () => `
-        <h2 class="text-2xl font-bold text-white mb-4">Word to PDF</h2>
-        <p class="mb-6 text-gray-400">Convert a Word document into a PDF with selectable text. Check the result in the preview, then download it.</p>
-        ${createFileInputHTML({ accept: '.doc,.docx,.odt,.rtf', hint: 'A single DOC, DOCX, ODT, or RTF file' })}
-        <p class="text-xs text-gray-400 mt-2">The first conversion downloads about 80 MB. After that, the converter is stored in your browser.</p>
-        <div id="file-display-area" class="mt-4 space-y-2"></div>
+    'word-to-pdf': () => createOfficeToPdfHTML({
+        id: 'word-to-pdf',
+        title: 'Word to PDF',
+        description: 'Convert a Word document into a PDF with selectable text.',
+        accept: '.doc,.docx,.odt,.rtf',
+        hint: 'A single DOC, DOCX, ODT, or RTF file',
+    }),
 
-        <div id="word-to-pdf-options" class="hidden mt-6 space-y-4">
-            <div class="p-4 bg-gray-900 border border-gray-700 rounded-lg">
-                <h3 class="text-lg font-semibold text-white mb-2">Preview</h3>
-                <p id="word-preview-text" class="text-gray-300"></p>
-                <div id="word-preview-pages" role="region" tabindex="0" aria-label="Page previews" class="mt-4 h-[60vh] overflow-y-auto space-y-4 p-4 bg-gray-800 border border-gray-700 rounded-lg"></div>
-            </div>
+    'excel-to-pdf': () => createOfficeToPdfHTML({
+        id: 'excel-to-pdf',
+        title: 'Excel to PDF',
+        description: 'Convert the sheets of a workbook into a PDF with selectable text. Hidden sheets are left out.',
+        accept: '.xls,.xlsx,.xlsm,.ods,.csv',
+        hint: 'A single XLS, XLSX, XLSM, ODS, or CSV file',
+        options: `
+            <div>
+                <label for="sheet-layout" class="block mb-2 text-sm font-medium text-gray-300">Page Layout</label>
+                <select id="sheet-layout" class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-2.5">
+                    <option value="fit" selected>Fit all columns on the page</option>
+                    <option value="landscape">Fit all columns, landscape</option>
+                    <option value="file">Use the print settings of the file</option>
+                </select>
+            </div>`,
+    }),
 
-            <button id="process-btn" class="btn-gradient w-full mt-6">Download PDF</button>
-        </div>
-    `,
+    'powerpoint-to-pdf': () => createOfficeToPdfHTML({
+        id: 'powerpoint-to-pdf',
+        title: 'PowerPoint to PDF',
+        description: 'Convert a presentation into a PDF with one slide per page. Hidden slides are left out.',
+        accept: '.ppt,.pptx,.odp',
+        hint: 'A single PPT, PPTX, or ODP file',
+    }),
 
     'sign-pdf': () => `
     <h2 class="text-2xl font-bold text-white mb-4">Sign PDF</h2>
