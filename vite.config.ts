@@ -80,9 +80,11 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    // The last two are listed because Vite would otherwise find these lazily imported
+    // Listed because Vite would otherwise find these lazily imported
     // packages only on first use, and reload the page in the middle of the work.
-    include: ['pdfkit', 'blob-stream', '@matbee/libreoffice-converter/browser', '@embedpdf/snippet'],
+    include: ['@matbee/libreoffice-converter/browser', '@embedpdf/snippet'],
+    // Optimizing it would separate it from its worker and WebAssembly files.
+    exclude: ['@mssio/qpdf-wasm'],
   },
   build: {
     rollupOptions: {

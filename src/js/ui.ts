@@ -402,11 +402,10 @@ export const toolTemplates = {
             </div>
             <div class="p-4 bg-gray-900 border border-yellow-500/30 text-yellow-200 rounded-lg">
                 <h3 class="font-semibold text-base mb-2">Important Note</h3>
-                <p class="text-sm text-gray-400">To create the secure file, each page is converted into an image. This means you won't be able to select text or click links in the final encrypted PDF.</p>
+                <p class="text-sm text-gray-400">Text, links, and forms stay as they are. Keep the password in a safe place, because a forgotten password cannot be recovered.</p>
             </div>
             <button id="process-btn" class="btn-gradient w-full mt-6">Encrypt & Download</button>
         </div>
-        <canvas id="pdf-canvas" class="hidden"></canvas>
     `,
     decrypt: () => `
         <h2 class="text-2xl font-bold text-white mb-4">Decrypt PDF</h2>
@@ -420,7 +419,6 @@ export const toolTemplates = {
             </div>
             <button id="process-btn" class="btn-gradient w-full mt-6">Decrypt & Download</button>
         </div>
-        <canvas id="pdf-canvas" class="hidden"></canvas>
     `,
     organize: () => `
         <h2 class="text-2xl font-bold text-white mb-4">Organize PDF</h2>
@@ -904,6 +902,7 @@ compress: () => `
                 <li>The <strong>Owner Password</strong> is an admin key that bypasses all permissions.</li>
                 <li>Leave both blank to create an unprotected PDF.</li>
                 <li>Set an Owner Password to enforce the permissions you select below.</li>
+                <li>Not every PDF reader respects these permissions.</li>
             </ul>
         </div>
         
@@ -915,7 +914,6 @@ compress: () => `
                 <label class="flex items-center gap-2"><input type="checkbox" id="allow-modifying" checked class="checkbox-style"> Modify Document</label>
                 <label class="flex items-center gap-2"><input type="checkbox" id="allow-annotating" checked class="checkbox-style"> Annotate & Comment</label>
                 <label class="flex items-center gap-2"><input type="checkbox" id="allow-filling-forms" checked class="checkbox-style"> Fill in Forms</label>
-                <label class="flex items-center gap-2"><input type="checkbox" id="allow-content-accessibility" checked class="checkbox-style"> Enable Content Accessibility</label>
                 <label class="flex items-center gap-2"><input type="checkbox" id="allow-document-assembly" checked class="checkbox-style"> Assemble Document</label>
             </div>
         </fieldset>
