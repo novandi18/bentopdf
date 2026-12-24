@@ -1,6 +1,9 @@
 import { categories } from './config/tools.js';
-import { dom, switchView, hideAlert } from './ui.js';
+import { dom, hideAlert } from './ui.js';
 import { setupToolInterface } from './handlers/toolSelectionHandler.js';
+import { closeToolOnBack } from './navigation.js';
+import { setupOfflinePanel } from './offline-panel.js';
+import { setupPwa } from './pwa.js';
 import { createIcons, icons } from 'lucide';
 import * as pdfjsLib from 'pdfjs-dist';
 import "../css/styles.css";
@@ -85,9 +88,10 @@ const init = () => {
         if (card) {
             const toolId = card.dataset.toolId;
             setupToolInterface(toolId);
+            history.pushState({ tool: toolId }, '');
         }
     });
-    dom.backToGridBtn.addEventListener('click', () => switchView('grid'));
+    closeToolOnBack();
     dom.alertOkBtn.addEventListener('click', hideAlert);
 
     const faqAccordion = document.getElementById('faq-accordion');
@@ -109,6 +113,9 @@ const init = () => {
             }
         });
     }
+
+    setupOfflinePanel();
+    setupPwa();
 
     createIcons({ icons });
     console.log('Please share our tool and share the love!');

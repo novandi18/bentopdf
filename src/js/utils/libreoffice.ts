@@ -1,5 +1,7 @@
 import type { WorkerBrowserConverter } from '@matbee/libreoffice-converter/browser';
 import { version } from '@matbee/libreoffice-converter/package.json';
+import { isOutdated } from '../pwa.js';
+import { fetchFile } from './helpers.js';
 
 export type ConversionFailure = 'unsupported' | 'download' | 'timeout' | 'document' | 'engine';
 
@@ -11,17 +13,21 @@ export class ConversionError extends Error {
 }
 
 type ProgressCallback = (message: string) => void;
+type Engine = { wasm: Blob; data: Blob };
 
-// Put here by scripts/prepare-libreoffice.mjs.
+// Put here by scripts/prepare-engines.mjs.
 const ENGINE_URL = `${import.meta.env.BASE_URL}libreoffice/${version}/`;
 const CACHE_PREFIX = 'libreoffice-';
 const CACHE_NAME = `${CACHE_PREFIX}${version}`;
 const WASM_TYPE = 'application/wasm';
 const SCRIPTS = ['converter.worker.js', 'soffice.js', 'soffice.worker.js'];
+const PACKED_FILES = ['soffice.wasm.gz', 'soffice.data.gz'];
 const START_TIMEOUT = 3 * 60 * 1000;
 const CONVERT_TIMEOUT = 3 * 60 * 1000;
 
 let converter: WorkerBrowserConverter | null = null;
+let download: Promise<Engine> | null = null;
+const downloadListeners = new Set<ProgressCallback>();
 let rejectOnCrash: ((error: ConversionError) => void) | null = null;
 
 /**
@@ -34,22 +40,18 @@ export function isLibreOfficeSupported() {
 
 async function openCache() {
     try {
-        const names = await caches.keys();
-        const outdated = names.filter(name => name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME);
-        await Promise.all(outdated.map(name => caches.delete(name)));
         return await caches.open(CACHE_NAME);
     } catch {
         return null; // Blocked site data, for example in a private window.
     }
 }
 
-async function fetchFromServer(name: string, init?: RequestInit) {
-    const response = await fetch(`${ENGINE_URL}${name}`, init);
-    // A missing file can come back as the index.html fallback with status 200.
-    if (!response.ok || response.headers.get('Content-Type')?.includes('text/html')) {
-        throw new Error(`${name} responded with ${response.status}`);
-    }
-    return response;
+/** Frees the space of older versions. */
+async function removeOldVersions() {
+    if (isOutdated()) return; // Another tab is newer than this one, and may just have stored its version.
+    const names = await caches.keys().catch(() => []);
+    const old = names.filter(name => name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME);
+    await Promise.all(old.map(name => caches.delete(name)));
 }
 
 /** Fails when the file is incomplete, or is not the expected kind of file. */
@@ -83,7 +85,7 @@ async function fetchEngineFile(name: string, type: string, onBytes: (loaded: num
 
     // Skips the HTTP cache when we store the file ourselves. It would keep a
     // second copy, and could answer a retry with the same damaged file.
-    const response = await fetchFromServer(packedName, { cache: cache ? 'no-store' : 'default' });
+    const response = await fetchFile(cacheKey, { cache: cache ? 'no-store' : 'default' });
     const total = Number(response.headers.get('Content-Length')) || 0;
     let loaded = 0;
     const counter = new TransformStream<Uint8Array, Uint8Array>({
@@ -100,28 +102,75 @@ async function fetchEngineFile(name: string, type: string, onBytes: (loaded: num
     return file;
 }
 
-async function downloadEngine(onProgress: ProgressCallback) {
-    const files = new Map<string, { loaded: number; total: number }>();
+/**
+ * The engine loads its scripts by URL. Offline, the service worker answers those
+ * requests from this cache, so the responses are stored with their original headers.
+ */
+async function storeScript(name: string) {
+    const url = `${ENGINE_URL}${name}`;
+    const cache = await openCache();
+    if (await cache?.match(url)) return;
+    const response = await fetchFile(url);
+    await cache?.put(url, response).catch(e => console.warn('Could not cache the converter:', e));
+}
+
+async function fetchEngine(onProgress: ProgressCallback): Promise<Engine> {
+    const sizes = new Map<string, { loaded: number; total: number }>();
     const track = (name: string) => (loaded: number, total: number) => {
-        files.set(name, { loaded, total });
-        const sum = [...files.values()].reduce((a, b) => ({ loaded: a.loaded + b.loaded, total: a.total + b.total }));
+        sizes.set(name, { loaded, total });
+        const sum = [...sizes.values()].reduce((a, b) => ({ loaded: a.loaded + b.loaded, total: a.total + b.total }));
         const percent = Math.floor((sum.loaded / sum.total) * 100);
-        if (files.size < 2 || !Number.isFinite(percent)) onProgress('Downloading converter...');
+        if (sizes.size < 2 || !Number.isFinite(percent)) onProgress('Downloading converter...');
         else if (percent < 100) onProgress(`Downloading converter... ${percent}%`);
         else onProgress('Preparing converter...');
     };
 
+    await removeOldVersions();
+    const wasm = fetchEngineFile('soffice.wasm', WASM_TYPE, track('wasm'));
+    const data = fetchEngineFile('soffice.data', 'application/octet-stream', track('data'));
+    // The worker loads its scripts itself, but cannot tell us when one is missing.
+    const files = [wasm, data, ...SCRIPTS.map(storeScript)];
     try {
-        const [wasm, data] = await Promise.all([
-            fetchEngineFile('soffice.wasm', WASM_TYPE, track('wasm')),
-            fetchEngineFile('soffice.data', 'application/octet-stream', track('data')),
-            // The worker loads these itself, but cannot tell us when one is missing.
-            ...SCRIPTS.map(name => fetchFromServer(name)),
-        ]);
-        return { wasm, data } as { wasm: Blob; data: Blob };
+        await Promise.all(files);
+        return { wasm: await wasm, data: await data };
     } catch (e) {
+        await Promise.allSettled(files); // Otherwise a retry would download the other files twice.
         throw new ConversionError('download', `Could not download the converter: ${e}`);
     }
+}
+
+/** Joins a download that is already running, for example one started in the Offline dialog. */
+async function downloadEngine(onProgress: ProgressCallback) {
+    downloadListeners.add(onProgress);
+    download ??= fetchEngine(message => downloadListeners.forEach(listener => listener(message)))
+        .finally(() => { download = null; });
+    try {
+        return await download;
+    } finally {
+        downloadListeners.delete(onProgress);
+    }
+}
+
+/** Stores the converter for later. Check isLibreOfficeStored() afterwards, because the disk can be full. */
+export async function downloadLibreOffice(onProgress: ProgressCallback) {
+    await downloadEngine(onProgress);
+}
+
+export async function isLibreOfficeStored() {
+    const cache = await openCache();
+    if (!cache) return false;
+    const files = await Promise.all([...SCRIPTS, ...PACKED_FILES].map(name => cache.match(`${ENGINE_URL}${name}`)));
+    return files.every(Boolean);
+}
+
+/** Whether the converter is being downloaded, started or used. */
+export const isLibreOfficeBusy = () => download !== null || rejectOnCrash !== null;
+
+export async function removeLibreOffice() {
+    disposeLibreOffice();
+    const cache = await openCache();
+    // Deleting the cache itself only frees the space once nothing refers to it anymore.
+    await Promise.all((await cache?.keys() ?? []).map(request => cache.delete(request)));
 }
 
 /** Rejects when the work takes too long or its worker crashes, and shuts the engine down. */
@@ -144,10 +193,12 @@ async function guard<T>(work: Promise<T>, timeout: number) {
 
 async function startEngine(onProgress: ProgressCallback) {
     onProgress('Loading converter...');
-    const [{ WorkerBrowserConverter }, { wasm, data }] = await Promise.all([
-        import('@matbee/libreoffice-converter/browser'),
-        downloadEngine(onProgress),
-    ]);
+    // Not at the same time as the engine, which would keep downloading and reporting
+    // progress after this failed.
+    const { WorkerBrowserConverter } = await import('@matbee/libreoffice-converter/browser').catch(e => {
+        throw new ConversionError('download', `Could not load the converter: ${e}`);
+    });
+    const { wasm, data } = await downloadEngine(onProgress);
 
     onProgress('Starting converter...');
     const wasmUrl = URL.createObjectURL(wasm);

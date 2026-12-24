@@ -3,6 +3,7 @@ import { downloadFile, formatBytes } from '../utils/helpers.js';
 import { ConversionError, convertToPdf, disposeLibreOffice } from '../utils/libreoffice.js';
 import type { ConversionFailure } from '../utils/libreoffice.js';
 import { state } from '../state.js';
+import { isOutdated } from '../pwa.js';
 import * as pdfjsLib from 'pdfjs-dist';
 
 const SUPPORTED_EXTENSIONS = ['doc', 'docx', 'odt', 'rtf'];
@@ -36,7 +37,9 @@ function closeTool() {
 function showFailure(error: unknown) {
     console.error(error);
     const reason = error instanceof ConversionError ? error.reason : 'document';
-    if (reason !== 'unsupported') {
+    if (reason === 'download' && isOutdated()) {
+        showAlert('Reload Needed', 'BentoPDF was updated. Please reload the page, then try again.');
+    } else if (reason !== 'unsupported') {
         showAlert(...FAILURE_ALERTS[reason]);
     } else if (!window.isSecureContext) {
         showAlert('Secure Connection Required', 'Browsers only allow this converter on secure pages. Please open this site over HTTPS, or on localhost.');

@@ -10,7 +10,6 @@ describe('State Management', () => {
       expect(state.files).toEqual([]); // Use toEqual for arrays/objects
       expect(state.pdfDoc).toBeNull();
       expect(state.pdfPages).toEqual([]);
-      expect(state.currentPdfUrl).toBeNull();
     });
   });
 
@@ -25,7 +24,6 @@ describe('State Management', () => {
       state.files = [{ name: 'dummy.pdf', size: 1234 } as File];
       state.pdfDoc = { numPages: 5 }; // Mock PDF document object
       state.pdfPages = [{}, {}]; // Mock page objects
-      state.currentPdfUrl = 'blob:http://localhost/some-uuid';
 
       // 2. Create the DOM element that the function interacts with
       //    The setup.ts file will clean this up automatically after each test.
@@ -41,7 +39,6 @@ describe('State Management', () => {
       expect(state.files).toEqual([]);
       expect(state.pdfDoc).toBeNull();
       expect(state.pdfPages).toEqual([]);
-      expect(state.currentPdfUrl).toBeNull();
     });
 
     it('should clear the innerHTML of the #tool-content element', () => {

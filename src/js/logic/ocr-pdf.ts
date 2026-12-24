@@ -2,9 +2,14 @@ import { tesseractLanguages } from '../config/tesseract-languages.js';
 import { showAlert } from '../ui.js';
 import { downloadFile, readFileAsArrayBuffer } from '../utils/helpers.js';
 import { state } from '../state.js';
+import { ensureLanguages, languageName, LanguageError } from '../utils/ocr-languages.js';
 import Tesseract from 'tesseract.js';
+import { version } from 'tesseract.js/package.json';
 import { PDFDocument as PDFLibDocument, StandardFonts, rgb } from 'pdf-lib';
 import { icons, createIcons } from "lucide";
+
+// Put here by scripts/prepare-engines.mjs.
+const ENGINE_URL = `${import.meta.env.BASE_URL}tesseract/${version}`;
 
 let searchablePdfBytes: any = null;
 
@@ -80,6 +85,21 @@ function updateProgress(status: any, progress: any) {
 }
 
 
+function startTesseract(langs: string) {
+    return new Promise<Tesseract.Worker>((resolve, reject) => {
+        Tesseract.createWorker(langs, 1, {
+            workerPath: `${ENGINE_URL}/worker.min.js`,
+            corePath: ENGINE_URL,
+            workerBlobURL: false,
+            // By default, one bad language makes Tesseract delete all the selected ones.
+            cacheMethod: 'readOnly',
+            logger: (m: any) => updateProgress(m.status, m.progress || 0),
+            // createWorker() itself never settles when a language cannot be loaded.
+            errorHandler: reject,
+        }).then(resolve, reject);
+    });
+}
+
 async function runOCR() {
     // @ts-expect-error TS(2339) FIXME: Property 'value' does not exist on type 'Element'.
     const selectedLangs = Array.from(document.querySelectorAll('.lang-checkbox:checked')).map(cb => cb.value);
@@ -96,13 +116,18 @@ async function runOCR() {
     }
     const langString = selectedLangs.join('+');
 
+    const file = state.files[0];
+    const progressPanel = document.getElementById('ocr-progress');
+    const isClosed = () => !progressPanel.isConnected; // Closing the tool removes its page elements.
+    let worker: Tesseract.Worker;
+
     document.getElementById('ocr-options').classList.add('hidden');
-    document.getElementById('ocr-progress').classList.remove('hidden');
+    progressPanel.classList.remove('hidden');
 
     try {
-        const worker = await Tesseract.createWorker(langString, 1, {
-            logger: (m: any) => updateProgress(m.status, m.progress || 0)
-        });
+        await ensureLanguages(selectedLangs, code => updateProgress(`Downloading ${languageName(code)}...`, 0));
+        if (isClosed()) return;
+        worker = await startTesseract(langString);
 
         // Enable hOCR output
         await worker.setParameters({
@@ -116,12 +141,13 @@ async function runOCR() {
         }
 
         // @ts-expect-error TS(2304) FIXME: Cannot find name 'pdfjsLib'.
-        const pdf = await pdfjsLib.getDocument(await readFileAsArrayBuffer(state.files[0])).promise;
+        const pdf = await pdfjsLib.getDocument(await readFileAsArrayBuffer(file)).promise;
         const newPdfDoc = await PDFLibDocument.create();
         const font = await newPdfDoc.embedFont(StandardFonts.Helvetica);
         let fullText = '';
 
         for (let i = 1; i <= pdf.numPages; i++) {
+            if (isClosed()) return;
             updateProgress(`Processing page ${i} of ${pdf.numPages}`, (i - 1) / pdf.numPages);
             const page = await pdf.getPage(i);
             const viewport = page.getViewport({ scale });
@@ -188,9 +214,9 @@ async function runOCR() {
             fullText += data.text + '\n\n';
         }
 
-        await worker.terminate();
-
-        searchablePdfBytes = await newPdfDoc.save();
+        const pdfBytes = await newPdfDoc.save();
+        if (isClosed()) return;
+        searchablePdfBytes = pdfBytes;
         document.getElementById('ocr-progress').classList.add('hidden');
         document.getElementById('ocr-results').classList.remove('hidden');
 
@@ -239,9 +265,16 @@ async function runOCR() {
 
     } catch (e) {
         console.error(e);
-        showAlert('OCR Error', 'An error occurred during the OCR process. The worker may have failed to load. Please try again.');
+        if (isClosed()) return;
+        if (e instanceof LanguageError) {
+            showAlert('Language Not Available', `Could not download ${languageName(e.code)}. Please check your connection and try again. Languages you download while online also work offline.`);
+        } else {
+            showAlert('OCR Error', 'An error occurred during the OCR process. The worker may have failed to load. Please try again.');
+        }
         document.getElementById('ocr-options').classList.remove('hidden');
         document.getElementById('ocr-progress').classList.add('hidden');
+    } finally {
+        await worker?.terminate();
     }
 }
 

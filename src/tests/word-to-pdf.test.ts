@@ -4,6 +4,7 @@ import { ConversionError, convertToPdf, disposeLibreOffice } from '@/js/utils/li
 import * as ui from '@/js/ui';
 import * as helpers from '@/js/utils/helpers';
 import { state } from '@/js/state';
+import { isOutdated } from '@/js/pwa';
 
 // -------------------- MOCKS --------------------
 const pdf = vi.hoisted(() => ({ numPages: 2, getPage: vi.fn(), destroy: vi.fn() }));
@@ -24,6 +25,8 @@ vi.mock('@/js/utils/libreoffice', () => ({
   convertToPdf: vi.fn(),
   disposeLibreOffice: vi.fn(),
 }));
+
+vi.mock('@/js/pwa', () => ({ isOutdated: vi.fn() }));
 
 vi.mock('@/js/ui', () => ({
   showLoader: vi.fn(),
@@ -86,6 +89,16 @@ describe('Word to PDF Tool', () => {
     expect((pageHolders()[0] as HTMLElement).getAttribute('aria-label')).toBe('Page 1');
     expect(isPanelHidden()).toBe(false);
     expect(ui.hideLoader).toHaveBeenCalled();
+  });
+
+  it.each([
+    [true, 'Reload Needed'],
+    [false, 'Download Failed'],
+  ])('should ask to reload only when the version was replaced: %s', async (outdated, title) => {
+    vi.mocked(isOutdated).mockReturnValueOnce(outdated);
+    vi.mocked(convertToPdf).mockRejectedValueOnce(new ConversionError('download', 'missing'));
+    await upload('report.docx');
+    expect(ui.showAlert).toHaveBeenCalledWith(title, expect.any(String));
   });
 
   it('should only keep pages near the visible area rendered', async () => {

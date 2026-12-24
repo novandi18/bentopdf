@@ -11,6 +11,7 @@
 
 -   **Privacy First**: All processing happens in your browser. Your files are never uploaded to a server, guaranteeing 100% privacy.
 -   **No Limits**: Manipulate as many files as you want, as often you want. There are no restrictions or upload limits.
+-   **Works Offline**: After the first visit, BentoPDF opens without a connection. It can also be [installed as an app](#-offline-use--installation).
 -   **High Performance**: Built with modern web technologies, BentoPDF is fast and efficient, handling even large PDF files with ease.
 -   **Completely Free**: BentoPDF is a free and open-source tool for everyone.
 
@@ -83,7 +84,7 @@ BentoPDF offers a comprehensive suite of tools to handle all your PDF needs.
 You can run BentoPDF locally for development or personal use.
 
 ### Prerequisites
--   [Node.js](https://nodejs.org/) (v18 or higher recommended)
+-   [Node.js](https://nodejs.org/) (v20.19 or higher)
 -   [npm](https://www.npmjs.com/) (or yarn/pnpm)
 -   [Docker](https://www.docker.com/) & [Docker Compose](https://docs.docker.com/compose/install/) (for containerized setup)
 
@@ -149,7 +150,26 @@ Word to PDF runs LibreOffice in the browser. Documents are never uploaded, but t
     Cross-Origin-Embedder-Policy: require-corp
     ```
 
-The converter is about 80 MB. It is only downloaded when someone uses the tool, and is then stored in their browser.
+The converter is about 80 MB. It is only downloaded when someone uses the tool, or adds it in the **Offline** dialog, and is then stored in their browser.
+
+### 📴 Offline Use & Installation
+
+A service worker saves BentoPDF in the browser on the first visit. After that, it opens without a connection. Click **Offline** in the menu to install it as an app, and to download the parts that are not saved automatically:
+
+| Part | Size | Saved |
+| :--- | :--- | :--- |
+| All tools, including PDF Editor and the OCR engine | about 6 MB | On the first visit |
+| Word to PDF converter | about 80 MB | On first use, or in the **Offline** dialog |
+| OCR languages | up to 6 MB each | On first use, or in the **Offline** dialog |
+
+When you host BentoPDF yourself:
+
+-   **Use HTTPS or `localhost`.** Browsers do not allow service workers on plain HTTP addresses. The tools still work there while you are online.
+-   **Do not cache `sw.js`.** Send `Cache-Control: no-cache` for this file, or visitors stay on an old version. The Docker image already does.
+-   **Changed your response headers?** Saved pages keep the old ones until you publish a build with other changes, or until visitors clear the site data.
+-   **Need to switch offline mode off?** Set `selfDestroying: true` in the `VitePWA` options in `vite.config.ts`, remove the `setupPwa()` call from `src/js/main.ts` and the "Works Offline" badge from `index.html`, and publish that build. It removes the service worker and everything it saved from the browsers of your visitors, and reloads their open tabs.
+
+Offline mode only exists in builds. To try it, run `npm run build` and then `npm run preview`, not `npm run dev`.
 
 ---
 
@@ -202,10 +222,13 @@ BentoPDF wouldn’t be possible without the amazing open-source tools and librar
 - **[PDF.js](https://mozilla.github.io/pdf.js/)** – For the robust PDF rendering engine in the browser.  
 - **[PDFKit](https://pdfkit.org/)** – For creating and editing PDFs with ease.  
 - **[EmbedPDF](https://github.com/embedpdf/embed-pdf-viewer)** – For seamless PDF embedding in web pages.  
+- **[Tesseract.js](https://tesseract.projectnaptha.com/)** – For recognizing text in scanned documents.  
 - **[Cropper.js](https://fengyuanchen.github.io/cropperjs/)** – For intuitive image cropping functionality.  
 - **[LibreOffice](https://www.libreoffice.org/)** and **[libreoffice-document-converter](https://github.com/matbeedotcom/libreoffice-document-converter)** (MPL-2.0) – For converting Word documents in the browser.  
 - **[Vite](https://vitejs.dev/)** – For lightning-fast development and build tooling.  
+- **[Vite PWA](https://vite-pwa-org.netlify.app/)** and **[Workbox](https://developer.chrome.com/docs/workbox)** – For offline support.  
 - **[Tailwind CSS](https://tailwindcss.com/)** – For rapid, flexible, and beautiful UI styling.  
+- **[Fontsource](https://fontsource.org/)** – For self-hosted open-source fonts.  
 
 Your work inspires and empowers developers everywhere. Thank you for making open-source amazing!
 

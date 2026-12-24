@@ -11,16 +11,16 @@ const engine = vi.hoisted(() => ({
   terminate: vi.fn(),
 }));
 
-vi.mock('@matbee/libreoffice-converter/browser', () => ({
-  WorkerBrowserConverter: class {
-    worker = { terminate: engine.terminate };
-    initialize = engine.initialize;
-    convert = engine.convert;
-    constructor(public options: any) {
-      engine.created.push(this);
-    }
-  },
-}));
+const FakeConverter = vi.hoisted(() => class {
+  worker = { terminate: engine.terminate };
+  initialize = engine.initialize;
+  convert = engine.convert;
+  constructor(public options: any) {
+    engine.created.push(this);
+  }
+});
+
+vi.mock('@matbee/libreoffice-converter/browser', () => ({ WorkerBrowserConverter: FakeConverter }));
 
 const CONTENT = '\0asm engine file'; // Starts like a WebAssembly module.
 const FOLDER = `/libreoffice/${version}/`;
@@ -71,6 +71,7 @@ describe('LibreOffice engine', () => {
         match: async (url: string) => store.get(url)?.clone(),
         put: async (url: string, response: Response) => void store.set(url, response),
         delete: async (url: string) => store.delete(url),
+        keys: async () => [...store.keys()],
       })),
     });
     URL.createObjectURL = vi.fn((blob: any) => {
@@ -187,6 +188,38 @@ describe('LibreOffice engine', () => {
     expect(await convertToPdf(wordFile(), vi.fn())).toBe(PDF);
   });
 
+  it('should not download the engine when the code to run it is missing', async () => {
+    // Happens when another tab switched to a new version, which removed the old files.
+    vi.doMock('@matbee/libreoffice-converter/browser', () => {
+      throw new Error('Failed to fetch dynamically imported module');
+    });
+    const { convertToPdf } = await loadModule();
+    await expect(convertToPdf(wordFile(), vi.fn())).rejects.toMatchObject({ reason: 'download' });
+    expect(fetch).not.toHaveBeenCalled();
+    vi.doMock('@matbee/libreoffice-converter/browser', () => ({ WorkerBrowserConverter: FakeConverter }));
+  });
+
+  it('should not report progress after a failed download, which would show the loader again', async () => {
+    let finishSlowFile: () => void;
+    const slowFile = new Promise<void>((resolve) => (finishSlowFile = resolve));
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      if (String(url).endsWith('soffice.js')) return new Response('', { status: 404 });
+      if (String(url).endsWith('soffice.data.gz')) await slowFile;
+      return gzipped();
+    });
+    const { convertToPdf } = await loadModule();
+    const onProgress = vi.fn();
+    const failed = vi.fn(() => onProgress.mockClear());
+    const conversion = convertToPdf(wordFile(), onProgress).catch(failed);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    finishSlowFile();
+    await conversion;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(failed).toHaveBeenCalledWith(expect.objectContaining({ reason: 'download' }));
+    expect(onProgress).not.toHaveBeenCalled();
+  });
+
   it('should report a missing engine script as a failed download', async () => {
     respond = (url) => (url.endsWith('soffice.js') ? new Response('', { status: 404 }) : gzipped());
     const { convertToPdf } = await loadModule();
@@ -293,5 +326,128 @@ describe('LibreOffice engine', () => {
     });
     expect(await convertToPdf(wordFile(), vi.fn())).toBe(PDF);
     expect(engine.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  describe('with another version stored', () => {
+    const removed = () => vi.mocked(caches.delete).mock.calls.flat();
+
+    it('should not remove it when only looking at what is stored', async () => {
+      const { isLibreOfficeStored } = await loadModule();
+      await isLibreOfficeStored();
+      expect(removed()).toEqual([]);
+    });
+
+    it('should not remove it from a tab that is behind, because it is the newer one', async () => {
+      vi.doMock('@/js/pwa', () => ({ isOutdated: () => true }));
+      const { downloadLibreOffice } = await loadModule();
+      await downloadLibreOffice(vi.fn());
+      expect(removed()).toEqual([]);
+      vi.doUnmock('@/js/pwa');
+    });
+  });
+
+  describe('offline package', () => {
+    const FILES = ['converter.worker.js', 'soffice.js', 'soffice.worker.js', 'soffice.wasm.gz', 'soffice.data.gz'];
+
+    it('should store everything the converter needs without starting it', async () => {
+      const { downloadLibreOffice, isLibreOfficeStored, convertToPdf } = await loadModule();
+      expect(await isLibreOfficeStored()).toBe(false);
+
+      await downloadLibreOffice(vi.fn());
+      expect(await isLibreOfficeStored()).toBe(true);
+      expect(new Set(store.keys())).toEqual(new Set(FILES.map((name) => `${FOLDER}${name}`)));
+      expect(engine.created).toHaveLength(0);
+
+      vi.mocked(fetch).mockClear();
+      await convertToPdf(wordFile(), vi.fn());
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('should keep the headers of the scripts, which the worker needs', async () => {
+      const isolation = { 'Cross-Origin-Embedder-Policy': 'require-corp', 'Content-Type': 'text/javascript' };
+      respond = (url) => (url.endsWith('.js') ? new Response('// script', { headers: isolation }) : gzipped());
+      const { downloadLibreOffice } = await loadModule();
+      await downloadLibreOffice(vi.fn());
+
+      const script = store.get(`${FOLDER}converter.worker.js`);
+      expect(script.headers.get('Cross-Origin-Embedder-Policy')).toBe('require-corp');
+      expect(await script.text()).toBe('// script');
+    });
+
+    it('should not store an HTML page that comes back instead of a script', async () => {
+      const page = () => new Response('<html>', { headers: { 'Content-Type': 'text/html' } });
+      respond = (url) => (url.endsWith('soffice.js') ? page() : gzipped());
+      const { downloadLibreOffice, isLibreOfficeStored } = await loadModule();
+
+      await expect(downloadLibreOffice(vi.fn())).rejects.toMatchObject({ reason: 'download' });
+      expect(store.has(`${FOLDER}soffice.js`)).toBe(false);
+      expect(await isLibreOfficeStored()).toBe(false);
+    });
+
+    it('should only fetch what is missing after an interrupted download', async () => {
+      respond = (url) => (url.endsWith('soffice.data.gz') ? new Response('', { status: 503 }) : gzipped());
+      const { downloadLibreOffice, isLibreOfficeStored } = await loadModule();
+      await expect(downloadLibreOffice(vi.fn())).rejects.toMatchObject({ reason: 'download' });
+      expect(store.size).toBe(4); // Waits for the other files, so that a retry does not fetch them twice.
+
+      respond = gzipped;
+      vi.mocked(fetch).mockClear();
+      await downloadLibreOffice(vi.fn());
+      expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([`${FOLDER}soffice.data.gz`]);
+      expect(await isLibreOfficeStored()).toBe(true);
+    });
+
+    it('should share one download between the Offline dialog and the tool', async () => {
+      const { downloadLibreOffice, convertToPdf, isLibreOfficeBusy } = await loadModule();
+      const [inDialog, inTool] = [vi.fn(), vi.fn()];
+      const download = downloadLibreOffice(inDialog);
+      const conversion = convertToPdf(wordFile(), inTool);
+      expect(isLibreOfficeBusy()).toBe(true);
+      await download;
+
+      expect(await conversion).toBe(PDF);
+      expect(downloads()).toHaveLength(2);
+      expect(inDialog).toHaveBeenCalledWith('Preparing converter...');
+      expect(inTool).toHaveBeenCalledWith('Preparing converter...');
+      expect(isLibreOfficeBusy()).toBe(false);
+    });
+
+    it('should be busy while a document is converted', async () => {
+      const { convertToPdf, isLibreOfficeBusy } = await loadModule();
+      let wasBusy = false;
+      engine.convert.mockImplementationOnce(async () => {
+        await Promise.resolve();
+        wasBusy = isLibreOfficeBusy();
+        return { data: PDF };
+      });
+      await convertToPdf(wordFile(), vi.fn());
+
+      expect(wasBusy).toBe(true);
+      expect(isLibreOfficeBusy()).toBe(false);
+    });
+
+    it('should not count as stored on a full disk', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.stubGlobal('caches', {
+        keys: async () => [],
+        open: async () => ({ match: async () => {}, put: () => Promise.reject(new Error('QuotaExceededError')) }),
+      });
+      const { downloadLibreOffice, isLibreOfficeStored, convertToPdf } = await loadModule();
+      await downloadLibreOffice(vi.fn());
+
+      expect(await isLibreOfficeStored()).toBe(false);
+      expect(await convertToPdf(wordFile(), vi.fn())).toBe(PDF); // Still works while online.
+      warn.mockRestore();
+    });
+
+    it('should stop the engine and free its space when it is removed', async () => {
+      const { convertToPdf, isLibreOfficeStored, removeLibreOffice } = await loadModule();
+      await convertToPdf(wordFile(), vi.fn());
+      await removeLibreOffice();
+
+      expect(store.size).toBe(0);
+      expect(await isLibreOfficeStored()).toBe(false);
+      expect(engine.terminate).toHaveBeenCalledTimes(1);
+    });
   });
 });

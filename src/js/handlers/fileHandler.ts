@@ -1,7 +1,8 @@
 import { state } from '../state.js';
-import { showLoader, hideLoader, showAlert, renderPageThumbnails, renderFileDisplay, switchView } from '../ui.js';
+import { showLoader, hideLoader, showAlert, renderPageThumbnails, renderFileDisplay, dom } from '../ui.js';
 import { readFileAsArrayBuffer } from '../utils/helpers.js';
 import { setupCanvasEditor } from '../canvasEditor.js';
+import { openPdfEditor } from '../logic/pdf-editor.js';
 import { toolLogic } from '../logic/index.js';
 import { renderDuplicateOrganizeThumbnails } from '../logic/duplicate-organize.js';
 import { PDFDocument as PDFLibDocument } from 'pdf-lib';
@@ -21,7 +22,7 @@ async function handleSinglePdfUpload(toolId, file) {
 
         if (state.pdfDoc.isEncrypted && toolId !== 'decrypt' && toolId !== 'change-permissions') {
             showAlert('Protected PDF', 'This PDF is password-protected. Please use the Decrypt or Change Permissions tool first.');
-            switchView('grid');
+            dom.backToGridBtn.click();
             return;
         }
 
@@ -340,39 +341,7 @@ export function setupFileInputHandler(toolId) {
         } else if (toolId === 'edit') {
             const file = state.files[0];
             if (!file) return;
-
-            const pdfWrapper = document.getElementById('embed-pdf-wrapper');
-            const pdfContainer = document.getElementById('embed-pdf-container');
-
-            pdfContainer.textContent = ''; // Clear safely
-
-            if (state.currentPdfUrl) {
-                URL.revokeObjectURL(state.currentPdfUrl);
-            }
-            pdfWrapper.classList.remove('hidden');
-            const fileURL = URL.createObjectURL(file);
-            state.currentPdfUrl = fileURL;
-
-            const script = document.createElement('script');
-            script.type = 'module';
-            script.textContent = `
-                import EmbedPDF from 'https://snippet.embedpdf.com/embedpdf.js';
-                EmbedPDF.init({
-                    type: 'container',
-                    target: document.getElementById('embed-pdf-container'),
-                    src: '${fileURL}',
-                    theme: 'dark',
-                });
-            `;
-            document.head.appendChild(script);
-
-            const backBtn = document.getElementById('back-to-grid');
-            const urlRevoker = () => {
-                URL.revokeObjectURL(fileURL);
-                state.currentPdfUrl = null;
-                backBtn.removeEventListener('click', urlRevoker);
-            };
-            backBtn.addEventListener('click', urlRevoker);
+            await openPdfEditor(file);
         }
     };
 

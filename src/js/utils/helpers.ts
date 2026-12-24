@@ -7,6 +7,16 @@ const STANDARD_SIZES = {
     'A5': { width: 419.53, height: 595.28 },
 };
 
+/** Loads a file of the app itself, and fails when it is missing. */
+export async function fetchFile(url: string, init?: RequestInit) {
+    const response = await fetch(url, init);
+    // A missing file can come back as the index.html fallback with status 200.
+    if (!response.ok || response.headers.get('Content-Type')?.includes('text/html')) {
+        throw new Error(`${url} responded with ${response.status}`);
+    }
+    return response;
+}
+
 export function getStandardPageName(width: any, height: any) {
     const tolerance = 1; // Allow for minor floating point variations
     for (const [name, size] of Object.entries(STANDARD_SIZES)) {

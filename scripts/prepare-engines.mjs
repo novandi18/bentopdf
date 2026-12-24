@@ -1,6 +1,6 @@
-// Copies the LibreOffice WebAssembly engine used by the Word to PDF tool from
-// node_modules into public/, so that it is served by the app itself.
-// Runs before `npm run dev` and `npm run build`.
+// Copies the WebAssembly engines used by the Word to PDF (LibreOffice) and OCR
+// (Tesseract) tools from node_modules into public/, so that they are served by the
+// app itself. Runs before `npm run dev` and `npm run build`.
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -9,7 +9,6 @@ import { fileURLToPath } from 'node:url';
 import { createGzip } from 'node:zlib';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const packageDir = join(root, 'node_modules/@matbee/libreoffice-converter');
 
 // The published 2.7.2 build can hang, or stall for more than a minute, on slow
 // CPUs. These edits match the fixes proposed upstream:
@@ -23,7 +22,7 @@ const PATCHES = [
 ];
 
 const NOTICE = `This folder contains an unmodified LibreOffice WebAssembly build, and its
-JavaScript loader with two small edits (see scripts/prepare-libreoffice.mjs).
+JavaScript loader with two small edits (see scripts/prepare-engines.mjs).
 
 Package:  @matbee/libreoffice-converter (MPL-2.0)
 Source:   https://github.com/matbeedotcom/libreoffice-document-converter
@@ -47,25 +46,38 @@ async function patchLoader(source, target) {
 
 const gzip = (source, target) => pipeline(createReadStream(source), createGzip({ level: 9 }), createWriteStream(target));
 
-const { version } = JSON.parse(await readFile(join(packageDir, 'package.json'), 'utf8'));
-const engineDir = join(root, 'public/libreoffice'); // Generated and git-ignored.
-const outputDir = join(engineDir, version);
+/** Fills public/<folder>/<version of the package>/, unless that already exists. */
+async function prepare(folder, packageName, copyFiles) {
+    const packageDir = join(root, 'node_modules', packageName);
+    const { version } = JSON.parse(await readFile(join(packageDir, 'package.json'), 'utf8'));
+    const engineDir = join(root, 'public', folder); // Generated and git-ignored.
+    const outputDir = join(engineDir, version);
+    if (existsSync(outputDir)) return;
 
-if (!existsSync(outputDir)) {
-    console.log(`Preparing LibreOffice ${version} (only needed once)...`);
+    console.log(`Preparing ${folder} ${version} (only needed once)...`);
     // Drops older versions, and leftovers of an interrupted run.
     await rm(engineDir, { recursive: true, force: true });
     // Work in a temporary folder so an interrupted run never looks complete.
     const tempDir = `${outputDir}.tmp`;
     await mkdir(tempDir, { recursive: true });
-
-    await Promise.all([
-        patchLoader(join(packageDir, 'wasm/soffice.js'), join(tempDir, 'soffice.js')),
-        copyFile(join(packageDir, 'wasm/soffice.worker.js'), join(tempDir, 'soffice.worker.js')),
-        copyFile(join(packageDir, 'dist/browser.worker.global.js'), join(tempDir, 'converter.worker.js')),
-        gzip(join(packageDir, 'wasm/soffice.wasm'), join(tempDir, 'soffice.wasm.gz')),
-        gzip(join(packageDir, 'wasm/soffice.data'), join(tempDir, 'soffice.data.gz')),
-        writeFile(join(tempDir, 'NOTICE.txt'), NOTICE),
-    ]);
+    await Promise.all(copyFiles(path => join(packageDir, path), name => join(tempDir, name)));
     await rename(tempDir, outputDir);
 }
+
+await Promise.all([
+    prepare('libreoffice', '@matbee/libreoffice-converter', (from, to) => [
+        patchLoader(from('wasm/soffice.js'), to('soffice.js')),
+        copyFile(from('wasm/soffice.worker.js'), to('soffice.worker.js')),
+        copyFile(from('dist/browser.worker.global.js'), to('converter.worker.js')),
+        gzip(from('wasm/soffice.wasm'), to('soffice.wasm.gz')),
+        gzip(from('wasm/soffice.data'), to('soffice.data.gz')),
+        writeFile(to('NOTICE.txt'), NOTICE),
+    ]),
+    // Tesseract picks one of the two engine files, depending on the browser.
+    prepare('tesseract', 'tesseract.js', (from, to) => [
+        copyFile(from('dist/worker.min.js'), to('worker.min.js')),
+        copyFile(from('../tesseract.js-core/tesseract-core-simd-lstm.wasm.js'), to('tesseract-core-simd-lstm.wasm.js')),
+        copyFile(from('../tesseract.js-core/tesseract-core-lstm.wasm.js'), to('tesseract-core-lstm.wasm.js')),
+        copyFile(from('../tesseract.js-core/LICENSE'), to('LICENSE.txt')),
+    ]),
+]);

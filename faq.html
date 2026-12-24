@@ -6,9 +6,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Frequently Asked Questions - BentoPDF</title>
 
-    <script src="https://unpkg.com/lucide@latest"></script>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="icon" type="image/png" href="images/favicon.svg">
     <link href="/src/css/styles.css" rel="stylesheet">
 </head>
@@ -78,10 +75,11 @@
                     <i data-lucide="plus" class="w-6 h-6 text-indigo-400 icon flex-shrink-0"></i>
                 </summary>
                 <div class="mt-4 text-gray-400">
-                    <p>After you load the website for the first time, most tools will work completely offline! Because
-                        all the processing libraries are loaded into your browser, you can disconnect from the internet
-                        and continue to merge, split, compress, and edit your PDFs securely. Some niche tools that
-                        require external data (like Markdown to PDF with web images) may need a connection.</p>
+                    <p>Only for your first visit. BentoPDF saves its tools in your browser, so you can open it again
+                        without a connection and continue to merge, split, compress, and edit your PDFs. Word to PDF and
+                        the OCR languages are larger, so they are saved the first time you use them. To download them
+                        ahead of time, or to install BentoPDF as an app, click "Offline" in the menu of the home
+                        page.</p>
                 </div>
             </details>
 
@@ -203,9 +201,7 @@
         </div>
     </footer>
 
-    <script>
-        lucide.createIcons();
-    </script>
+    <script type="module" src="/src/js/static-page.ts"></script>
 </body>
 
 </html>
