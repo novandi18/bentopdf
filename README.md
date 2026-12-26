@@ -36,7 +36,7 @@ BentoPDF offers a comprehensive suite of tools to handle all your PDF needs.
 ### Edit & Modify PDFs
 | Tool Name | Description |
 | :--- | :--- |
-| **PDF Editor** | A comprehensive editor to modify your PDFs. |
+| **PDF Editor** | A comprehensive editor to modify your PDFs. It also [recognizes the text of scanned pages](#-text-recognition-ocr), so that you can search, select, and copy it. |
 | **Add Page Numbers** | Easily add page numbers with customizable formatting. |
 | **Add Watermark** | Add text or image watermarks to protect your documents. |
 | **Header & Footer** | Add customizable headers and footers. |
@@ -64,7 +64,7 @@ BentoPDF offers a comprehensive suite of tools to handle all your PDF needs.
 | **PDF to Image** | Convert PDF pages to JPG, PNG, WebP, BMP, or TIFF formats. |
 | **PDF to Greyscale** | Convert a color PDF into a black-and-white version. |
 | **Extract Images** | Save the images embedded in a PDF in their original quality. |
-| **OCR PDF** | Make scanned PDFs searchable and copyable using Optical Character Recognition. |
+| **OCR PDF** | Make scanned PDFs searchable and copyable with [Optical Character Recognition](#-text-recognition-ocr), in more than 100 languages. |
 
 ### Secure & Optimize PDFs
 | Tool Name | Description |
@@ -155,17 +155,42 @@ These tools run LibreOffice in the browser. Documents are never uploaded, but th
 
 The converter is about 80 MB. It is only downloaded when someone uses one of these tools, or adds it in the **Offline** dialog, and is then stored in their browser.
 
+### 🔎 Text Recognition (OCR)
+
+**PDF Editor** and **OCR PDF** recognize the text of scanned pages in the browser. No page is sent to a server, and the engines, languages, and models are loaded from the site itself.
+
+-   **The PDF stays as it is.** The recognized text is added as an invisible layer behind each page. Pictures, vector graphics, bookmarks, forms, and annotations are kept, and the file hardly grows. The layer can be removed again.
+-   **All writing systems** can be searched and copied, including Cyrillic, Greek, Arabic, Hebrew, Thai, Devanagari, Chinese, Japanese, and Korean.
+-   **Scanned pages are found automatically.** Pages that already have text are skipped, and you can limit the work to a page range.
+-   **Pages that are upside down or sideways are turned upright**, and tilted scans are straightened before they are read.
+-   **Check Words** lists the words that the engine was not sure of, each with a picture of its line, to correct them.
+-   **Export** the text as TXT, Markdown, hOCR, or JSON with the place of each word.
+-   **Read an Area** in PDF Editor recognizes only the part of a page that you select, to copy it.
+
+There are two engines:
+
+| Engine | Best for | Download |
+| :--- | :--- | :--- |
+| **Standard** ([Tesseract](https://github.com/naptha/tesseract.js)) | Clean scans. 102 languages, several per document. | 1 to 6 MB per language |
+| **AI** ([PP-OCRv5](https://github.com/PaddlePaddle/PaddleOCR) with [ONNX Runtime](https://onnxruntime.ai/)) | Photos, poor scans, and Chinese, Japanese, and Korean. One writing system per document. | About 25 MB for the first model, 8 to 17 MB for each more |
+
+The AI engine reads line by line, so the place of a single word in its text layer is less exact than with the Standard engine. It does not find out the order of columns, and its model for the Arabic alphabet often leaves out the digits 0 to 9 inside a line.
+
 ### 📴 Offline Use & Installation
 
 A service worker saves BentoPDF in the browser on the first visit. After that, it opens without a connection. Click **Offline** in the menu to install it as an app, and to download the parts that are not saved automatically:
 
 | Part | Size | Saved |
 | :--- | :--- | :--- |
-| All tools, including PDF Editor and the OCR engine | about 6 MB | On the first visit |
+| All tools, including PDF Editor and the Standard OCR engine | about 8 MB | On the first visit |
 | Converter for Word, Excel, and PowerPoint files | about 80 MB | On first use, or in the **Offline** dialog |
 | OCR languages | up to 6 MB each | On first use, or in the **Offline** dialog |
+| Models of the AI OCR engine, and the engine itself | about 25 MB for the first, 8 to 17 MB for each more | On first use, or in the **Offline** dialog |
 
 When you host BentoPDF yourself:
+
+-   **The OCR languages are part of the build**, so that they are not loaded from another server. The first `npm run dev` or `npm run build` downloads them into `public/tessdata` (170 MB for all 102 languages) and checks them against `scripts/ocr-assets.json`. To publish only some of them, set `OCR_LANGUAGES`, for example `OCR_LANGUAGES=eng,ind npm run build`, or `docker build --build-arg OCR_LANGUAGES=eng,ind .`
+-   **The models of the AI OCR engine are part of the build too.** They are downloaded into `public/ocr-ai` (100 MB for all 11 models) and checked in the same way. To publish only some of them, set `OCR_AI_MODELS` to their ids in `src/js/ocr/engines/paddle-models.ts`, for example `OCR_AI_MODELS=latin,chinese`. With `OCR_AI_MODELS=none`, the build has only the Standard engine. After changing the list of languages or models in the code, `node scripts/update-ocr-assets.mjs languages` or `node scripts/update-ocr-assets.mjs models` writes `scripts/ocr-assets.json` again.
 
 -   **Use HTTPS or `localhost`.** Browsers do not allow service workers on plain HTTP addresses. The tools still work there while you are online.
 -   **Do not cache `sw.js`.** Send `Cache-Control: no-cache` for this file, or visitors stay on an old version. The Docker image already does.
@@ -224,7 +249,8 @@ BentoPDF wouldn’t be possible without the amazing open-source tools and librar
 - **[PDF.js](https://mozilla.github.io/pdf.js/)** – For the robust PDF rendering engine in the browser.  
 - **[qpdf](https://github.com/qpdf/qpdf)** and **[qpdf-wasm](https://github.com/mssio/qpdf-wasm)** – For encrypting, decrypting, repairing, and linearizing PDFs without changing their contents.  
 - **[EmbedPDF](https://github.com/embedpdf/embed-pdf-viewer)** – For seamless PDF embedding in web pages.  
-- **[Tesseract.js](https://tesseract.projectnaptha.com/)** – For recognizing text in scanned documents.  
+- **[Tesseract.js](https://tesseract.projectnaptha.com/)** (Apache-2.0) – For recognizing text in scanned documents.  
+- **[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)** (Apache-2.0), **[ONNX Runtime](https://onnxruntime.ai/)** (MIT), and **[OpenCV.js](https://github.com/TechStark/opencv-js)** (Apache-2.0) – For the AI engine that recognizes text in photos and poor scans.  
 - **[Cropper.js](https://fengyuanchen.github.io/cropperjs/)** – For intuitive image cropping functionality.  
 - **[LibreOffice](https://www.libreoffice.org/)** and **[libreoffice-document-converter](https://github.com/matbeedotcom/libreoffice-document-converter)** (MPL-2.0) – For converting Word, Excel, and PowerPoint files in the browser.  
 - **[Vite](https://vitejs.dev/)** – For lightning-fast development and build tooling.  

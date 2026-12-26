@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import * as pwa from '@/js/pwa';
 import * as office from '@/js/utils/libreoffice';
 import * as ocr from '@/js/utils/ocr-languages';
+import * as models from '@/js/utils/ocr-models';
 import { setupOfflinePanel } from '@/js/offline-panel';
 
 // -------------------- MOCKS --------------------
@@ -33,6 +34,13 @@ vi.mock('@/js/utils/ocr-languages', async (importOriginal) => ({
   removeLanguage: vi.fn(),
 }));
 
+vi.mock('@/js/utils/ocr-models', () => ({
+  downloadModelPack: vi.fn(),
+  getStoredModelPacks: vi.fn(),
+  refreshEngine: vi.fn(),
+  removeModelPack: vi.fn(),
+}));
+
 // -------------------- HELPERS --------------------
 const page = new DOMParser().parseFromString(readFileSync('index.html', 'utf8'), 'text/html');
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -44,6 +52,7 @@ const storage = { estimate: vi.fn(), persist: vi.fn() };
 const change = () => vi.mocked(pwa.onPwaChange).mock.calls[0][0]();
 
 let storedLanguages: string[];
+let storedModels: string[];
 let isWordStored: boolean;
 
 async function open() {
@@ -79,6 +88,7 @@ describe('Offline dialog', () => {
     Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
 
     storedLanguages = [];
+    storedModels = [];
     isWordStored = false;
     storage.estimate.mockResolvedValue({ usage: 17 * 1024 * 1024 });
     storage.persist.mockResolvedValue(true);
@@ -95,6 +105,11 @@ describe('Offline dialog', () => {
     vi.mocked(ocr.downloadLanguage).mockImplementation(async (code) => void storedLanguages.push(code));
     vi.mocked(ocr.removeLanguage).mockImplementation(async (code) => {
       storedLanguages = storedLanguages.filter((stored) => stored !== code);
+    });
+    vi.mocked(models.getStoredModelPacks).mockImplementation(async () => [...storedModels]);
+    vi.mocked(models.downloadModelPack).mockImplementation(async ({ id }) => void storedModels.push(id));
+    vi.mocked(models.removeModelPack).mockImplementation(async ({ id }) => {
+      storedModels = storedModels.filter((stored) => stored !== id);
     });
   });
 
@@ -395,6 +410,100 @@ describe('Offline dialog', () => {
       expect(ocr.removeLanguage).toHaveBeenCalledWith('ind');
       expect(saved()).toEqual(['English']);
       expect(document.activeElement.id).toBe('ocr-pack-download');
+    });
+  });
+
+  describe('Models of the AI engine', () => {
+    const select = () => byId<HTMLSelectElement>('ai-pack-select');
+    const saved = () => [...byId('ai-pack-saved').children].map((item) => item.firstChild.textContent);
+
+    it('should see to it that the engine still works offline after an update, when the app starts', async () => {
+      await open();
+      expect(models.refreshEngine).toHaveBeenCalledTimes(1);
+    });
+
+    it('should offer the models that are not on the device', async () => {
+      storedModels = ['latin'];
+      await open();
+      expect(isShown('ai-pack')).toBe(true);
+      expect(text('ai-pack-note')).toContain('About 25 MB for the first model');
+      expect(saved()).toEqual(['Latin alphabet']);
+      const offered = [...select().options].map((option) => option.value);
+      expect(offered).not.toContain('latin');
+      expect(offered).toContain('chinese');
+    });
+
+    it('should download the selected model, tell how far it is, and list it', async () => {
+      const download = deferred();
+      let tell: (fraction: number) => void;
+      vi.mocked(models.downloadModelPack).mockImplementationOnce((_, onProgress) => {
+        tell = onProgress;
+        return download.promise;
+      });
+      await open();
+      select().value = 'korean';
+      button('ai-pack-download').click();
+      await tick();
+      expect(text('ai-pack-note')).toBe('Downloading Korean...');
+      expect(button('ai-pack-download').disabled).toBe(true);
+      tell(0.416);
+      expect(text('ai-pack-note')).toBe('Downloading Korean... 42%');
+
+      storedModels.push('korean');
+      download.resolve();
+      await tick();
+      expect(vi.mocked(models.downloadModelPack).mock.calls[0][0]).toMatchObject({ id: 'korean' });
+      expect(pwa.trackTask).toHaveBeenCalledTimes(1); // An update must not interrupt it.
+      expect(saved()).toEqual(['Korean']);
+      expect([...select().options].map((option) => option.value)).not.toContain('korean');
+      expect(button('ai-pack-download').disabled).toBe(false);
+      expect(storage.persist).toHaveBeenCalledTimes(1);
+      expect(text('offline-announcer')).toBe('Korean is saved on this device');
+    });
+
+    it('should explain a download that failed', async () => {
+      vi.mocked(models.downloadModelPack).mockRejectedValueOnce(new Error('offline'));
+      await open();
+      select().value = 'greek';
+      button('ai-pack-download').click();
+      await tick();
+
+      expect(text('ai-pack-note')).toContain('Check your connection');
+      expect(button('ai-pack-download').disabled).toBe(false);
+      expect(saved()).toEqual([]);
+      expect(storage.persist).not.toHaveBeenCalled();
+    });
+
+    it('should say so when the model could not be saved', async () => {
+      // The download went well, but the disk is full.
+      vi.mocked(models.downloadModelPack).mockResolvedValueOnce(undefined);
+      await open();
+      select().value = 'greek';
+      button('ai-pack-download').click();
+      await tick();
+      expect(text('ai-pack-note')).toContain('Free up some space');
+    });
+
+    it('should remove a model and keep the keyboard in the dialog', async () => {
+      storedModels = ['latin', 'thai'];
+      await open();
+      const remove = document.querySelector<HTMLElement>('[aria-label="Remove Thai"]');
+      remove.focus();
+      remove.click();
+      await tick();
+
+      expect(vi.mocked(models.removeModelPack).mock.calls[0][0]).toMatchObject({ id: 'thai' });
+      expect(saved()).toEqual(['Latin alphabet']);
+      expect(document.activeElement.id).toBe('ai-pack-download');
+      expect(text('offline-announcer')).toBe('Thai was removed');
+    });
+
+    it('should offer no download when every model is on the device', async () => {
+      const { modelPacks } = await import('@/js/ocr/engines/paddle-models');
+      storedModels = modelPacks.map(({ id }) => id);
+      await open();
+      expect(isShown('ai-pack-download')).toBe(false);
+      expect(saved()).toHaveLength(modelPacks.length);
     });
   });
 });

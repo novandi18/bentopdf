@@ -12,6 +12,126 @@ const FONTS = {
     },
 };
 
+/** Sharp enough to recognize the text in an area that is captured. The editor's own default is for screens. */
+const CAPTURE_SCALE = 3;
+
+/** The editor as it is open, for the code that works on its PDF. */
+export interface EditorSession {
+    file: File;
+    /** Aborted when the editor is closed, or shows another file. */
+    signal: AbortSignal;
+    /** The PDF as it is in the editor now, with the changes that were made there. */
+    getBytes(): Promise<Uint8Array>;
+    /** Shows this PDF in place of the one that is open, at the same page. */
+    replaceDocument(bytes: Uint8Array): Promise<void>;
+    /** Lets the user draw a box on a page. Resolves with a picture of what is in it. */
+    captureArea(signal: AbortSignal): Promise<Blob>;
+}
+
+/** The picture in the box in which the editor shows an area that was captured. */
+const CAPTURED_PICTURE = 'img[alt="Captured PDF area"]';
+const HIDDEN_BOX = 'data-bentopdf-hidden';
+/** How long the editor may take to show that box, and to close it, in milliseconds. */
+const CAPTURE_BOX_TIME = 3000;
+
+/**
+ * The editor shows every captured area in a box of its own, to download it as a
+ * picture. When the area is captured to read its text, that box is in the way. It
+ * cannot be turned off, so it is kept out of sight, and closed in the way the Escape
+ * key closes it.
+ *
+ * Returns the function to call once the area is captured, or will not be.
+ */
+function hideCaptureBox(root: ShadowRoot | null) {
+    if (!root) return () => {};
+    const style = document.createElement('style');
+    style.textContent = `div.fixed:has(${CAPTURED_PICTURE}), [${HIDDEN_BOX}] { display: none !important; }`;
+    root.append(style);
+
+    return (isCaptured: boolean) => {
+        if (!isCaptured) return style.remove();
+        const start = Date.now();
+        let wasShown = false;
+        const timer = setInterval(() => {
+            const box = root.querySelector(CAPTURED_PICTURE)?.closest('div.fixed');
+            wasShown ||= !!box;
+            // The box loses its picture at once, and then fades away. It stays marked.
+            box?.setAttribute(HIDDEN_BOX, '');
+            if (box) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+            if ((wasShown && !root.querySelector(`[${HIDDEN_BOX}]`)) || Date.now() - start > CAPTURE_BOX_TIME) {
+                clearInterval(timer);
+                style.remove();
+            }
+        }, 50);
+        return undefined;
+    };
+}
+
+const toBuffer = (bytes: Uint8Array) => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+
+/**
+ * The editor is a closed box with its own toolbar. What other code can do with it goes
+ * through the parts ("plugins") that it is built from.
+ */
+function createSession(file: File, signal: AbortSignal, viewer: HTMLElement & { registry: Promise<any> }): EditorSession {
+    const part = async (id: string) => (await viewer.registry).getPlugin(id).provides();
+    const swapDocument = async (bytes: Uint8Array) => {
+        const [documents, scroll] = await Promise.all([part('document-manager'), part('scroll')]);
+        const previous: string | null = documents.getActiveDocumentId();
+        const pageNumber: number = scroll.getCurrentPage();
+        const { documentId, task } = await documents.openDocumentBuffer({ buffer: toBuffer(bytes), name: file.name, autoActivate: true }).toPromise();
+        // The page can only be shown once the editor has laid the new pages out.
+        const stopWaiting = scroll.onLayoutReady((event: { documentId: string }) => {
+            if (event.documentId !== documentId) return;
+            stopWaiting();
+            scroll.forDocument(documentId).scrollToPage({ pageNumber, behavior: 'instant' });
+        });
+        signal.addEventListener('abort', stopWaiting);
+        await task.toPromise();
+        if (previous && previous !== documentId) await documents.closeDocument(previous).toPromise();
+    };
+    return {
+        file,
+        signal,
+        async getBytes() {
+            return new Uint8Array(await (await part('export')).saveAsCopy().toPromise());
+        },
+        async replaceDocument(bytes) {
+            try {
+                await swapDocument(bytes);
+            } catch (e) {
+                // Opening the editor anew always works. It only forgets the page and the zoom.
+                console.warn('The PDF could not be replaced in the open editor.', e);
+                await openPdfEditor(new File([bytes as BlobPart], file.name, { type: 'application/pdf' }));
+            }
+        },
+        async captureArea(stop) {
+            const capture = await part('capture');
+            return new Promise<Blob>((resolve, reject) => {
+                const showCaptureBox = hideCaptureBox(viewer.shadowRoot);
+                const finish = (isCaptured: boolean) => {
+                    stopListening();
+                    capture.disableMarqueeCapture();
+                    showCaptureBox(isCaptured);
+                    stop.removeEventListener('abort', cancel);
+                    signal.removeEventListener('abort', cancel);
+                };
+                const cancel = () => {
+                    finish(false);
+                    reject(new DOMException('The capture was stopped.', 'AbortError'));
+                };
+                const stopListening = capture.onCaptureArea(({ blob }: { blob: Blob }) => {
+                    finish(true);
+                    resolve(blob);
+                });
+                stop.addEventListener('abort', cancel);
+                signal.addEventListener('abort', cancel);
+                capture.enableMarqueeCapture();
+            });
+        },
+    };
+}
+
 let closeEditor = () => {};
 
 /** Shows the PDF in the embedded editor, replacing the one that was open. */
@@ -50,14 +170,19 @@ export async function openPdfEditor(file: File) {
         ]);
         if (signal.aborted) return;
         urls.push(URL.createObjectURL(new Blob([engine], { type: 'application/wasm' })));
-        EmbedPDF.init({
+        const viewer = EmbedPDF.init({
             type: 'container',
             target: container,
             src: urls[0],
             wasmUrl: urls[1],
             fonts: FONTS,
             theme: { preference: 'dark' },
+            capture: { scale: CAPTURE_SCALE },
         });
+        // The editor works without it. So it is loaded after the editor, and a failure is not one of the editor.
+        import('./pdf-editor-ocr.js')
+            .then(({ setupEditorOcr }) => signal.aborted || setupEditorOcr(createSession(file, signal, viewer)))
+            .catch(e => console.error('Could not load the text recognition of the editor:', e));
     } catch (e) {
         fail(e);
     }

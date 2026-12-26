@@ -1,13 +1,22 @@
 import { del, get, keys, set } from 'idb-keyval';
 import { tesseractLanguages } from '../config/tesseract-languages.js';
+import { fetchFile } from './helpers.js';
 
 // Tesseract looks for its languages in this same place, under these same names, so
 // languages people used before are found here too.
 const storageKey = (code: string) => `./${code}.traineddata`;
 const STORAGE_KEY = /^\.\/(.+)\.traineddata$/;
 
-const downloadUrl = (code: string) =>
-    `https://cdn.jsdelivr.net/npm/@tesseract.js-data/${code}/4.0.0_best_int/${code}.traineddata.gz`;
+/** Not a language: the data to find out which way up a page is. Stored like one. */
+export const ORIENTATION_DATA = 'osd';
+
+// The same as "version" in scripts/ocr-assets.json.
+export const LANGUAGE_VERSION = '4.0.0_best_int';
+
+/** Put here by scripts/prepare-engines.mjs. Tesseract also looks here when nothing can be stored. */
+export const LANGUAGE_URL = `${import.meta.env.BASE_URL}tessdata/${LANGUAGE_VERSION}`;
+
+const downloadUrl = (code: string) => `${LANGUAGE_URL}/${code}.traineddata.gz`;
 
 export class LanguageError extends Error {
     constructor(public reason: 'download' | 'storage', public code: string, cause: unknown) {
@@ -32,7 +41,8 @@ async function isIntact(data: unknown) {
 
 export async function getStoredLanguages(): Promise<string[]> {
     try {
-        const codes = (await keys()).map(key => STORAGE_KEY.exec(String(key))?.[1]).filter(Boolean);
+        const codes = (await keys()).map(key => STORAGE_KEY.exec(String(key))?.[1])
+            .filter(code => code && code !== ORIENTATION_DATA);
         return codes.sort((a, b) => languageName(a).localeCompare(languageName(b)));
     } catch {
         return []; // Blocked site data, for example in a private window.
@@ -42,8 +52,7 @@ export async function getStoredLanguages(): Promise<string[]> {
 export async function downloadLanguage(code: string) {
     let data: Uint8Array;
     try {
-        const response = await fetch(downloadUrl(code));
-        if (!response.ok) throw new Error(`Status ${response.status}`);
+        const response = await fetchFile(downloadUrl(code));
         data = new Uint8Array(await response.arrayBuffer());
         if (!(await isIntact(data))) throw new Error('The downloaded file is damaged.');
     } catch (e) {
@@ -67,7 +76,8 @@ export async function ensureLanguages(codes: string[], onDownload: (code: string
         try {
             await downloadLanguage(code);
         } catch (e) {
-            // Without storage, Tesseract downloads the language into memory itself.
+            // Without storage, Tesseract downloads the language into memory itself,
+            // from LANGUAGE_URL.
             if (e.reason !== 'storage') throw e;
             console.warn(e);
         }

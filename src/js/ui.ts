@@ -1,6 +1,7 @@
 import { resetState } from './state.js';
 import { formatBytes } from './utils/helpers.js';
-import { tesseractLanguages } from './config/tesseract-languages.js';
+import { ocrControlsHTML } from './ocr/controls.js';
+import { EXPORT_TYPES } from './ocr/export.js';
 import { icons, createIcons } from "lucide";
 import Sortable from 'sortablejs';
 
@@ -725,12 +726,70 @@ compress: () => `
     `,
     edit: () => `
         <h2 class="text-2xl font-bold text-white mb-4">PDF Studio</h2>
-        <p class="mb-6 text-gray-400">An all-in-one PDF workspace where you can annotate, draw, highlight, redact, add comments and shapes, take screenshots, and view PDFs.</p>
+        <p class="mb-6 text-gray-400">An all-in-one PDF workspace where you can annotate, draw, highlight, redact, add comments and shapes, take screenshots, recognize the text of scanned pages (OCR), and view PDFs.</p>
         ${createFileInputHTML()}
         <div id="file-display-area" class="mt-4 space-y-2"></div>
-        <div id="embed-pdf-wrapper" class="hidden mt-6 w-full h-[75vh] border border-gray-600 rounded-lg">
+        <div id="editor-ocr" class="hidden mt-6 p-3 bg-gray-900 border border-gray-700 rounded-lg">
+            <div class="flex flex-wrap items-center gap-2">
+                <button id="editor-ocr-start" type="button" class="btn bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold px-4 py-2 rounded-lg flex items-center gap-2 disabled:opacity-50">
+                    <i data-lucide="scan-text" class="w-4 h-4"></i> Recognize Text (OCR)
+                </button>
+                <button id="editor-ocr-snip" type="button" title="Draw a box on a page to read the text in it" class="btn bg-gray-700 hover:bg-gray-600 text-white text-sm font-semibold px-4 py-2 rounded-lg flex items-center gap-2 disabled:opacity-50">
+                    <i data-lucide="scan-line" class="w-4 h-4"></i> Read an Area
+                </button>
+                <button id="editor-ocr-review" type="button" class="hidden btn bg-gray-700 hover:bg-gray-600 text-white text-sm font-semibold px-4 py-2 rounded-lg">Check Words</button>
+                <span id="editor-ocr-export" class="hidden flex items-center gap-1">
+                    <select id="editor-ocr-format" aria-label="Format of the text" class="bg-gray-700 border border-gray-600 text-white rounded-lg p-2 text-sm">
+                        ${Object.entries(EXPORT_TYPES).map(([format, { name, extension }]) => `<option value="${format}">${name} (.${extension})</option>`).join('')}
+                    </select>
+                    <button id="editor-ocr-download" type="button" class="btn bg-gray-700 hover:bg-gray-600 text-white text-sm font-semibold px-4 py-2 rounded-lg">Export Text</button>
+                </span>
+                <button id="editor-ocr-undo" type="button" class="hidden btn bg-gray-700 hover:bg-gray-600 text-white text-sm font-semibold px-4 py-2 rounded-lg">Remove Recognized Text</button>
+                <button id="editor-ocr-cancel" type="button" class="hidden btn bg-red-700 hover:bg-red-600 text-white text-sm font-semibold px-4 py-2 rounded-lg">Cancel</button>
+            </div>
+            <p id="editor-ocr-status" class="mt-2 text-sm text-gray-300 empty:hidden" role="status"></p>
+            <div id="editor-ocr-progress" class="hidden mt-2 w-full bg-gray-700 rounded-full h-2">
+                <div id="editor-ocr-bar" class="bg-indigo-600 h-2 rounded-full transition-width duration-300" style="width: 0%"></div>
+            </div>
+        </div>
+        <div id="embed-pdf-wrapper" class="hidden mt-3 w-full h-[75vh] border border-gray-600 rounded-lg">
             <div id="embed-pdf-container" class="w-full h-full"></div>
         </div>
+
+        <dialog id="editor-ocr-dialog" closedby="any" aria-labelledby="editor-ocr-title"
+            class="m-auto w-[calc(100%-2rem)] max-w-xl max-h-[calc(100%-2rem)] bg-gray-800 text-gray-300 rounded-lg border border-gray-700 shadow-xl backdrop:bg-black/75">
+            <div class="p-6 space-y-5">
+                <h2 id="editor-ocr-title" class="text-xl font-bold text-white">Recognize Text</h2>
+                <p class="text-sm text-gray-400">Adds the text of scanned pages to the PDF, so that it can be searched, selected and copied. The pages keep their look. Everything happens on your device.</p>
+                <div id="editor-ocr-options">${ocrControlsHTML()}</div>
+                <div class="flex justify-end gap-2">
+                    <button id="editor-ocr-close" type="button" class="btn bg-gray-700 hover:bg-gray-600 text-white font-semibold px-4 py-2 rounded-lg">Cancel</button>
+                    <button id="editor-ocr-run" type="button" class="btn bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 rounded-lg disabled:opacity-50" disabled>Recognize</button>
+                </div>
+            </div>
+        </dialog>
+
+        <dialog id="editor-ocr-review-dialog" closedby="any" aria-label="Check uncertain words"
+            class="m-auto w-[calc(100%-2rem)] max-w-4xl max-h-[calc(100%-2rem)] bg-gray-800 text-gray-300 rounded-lg border border-gray-700 shadow-xl backdrop:bg-black/75">
+            <div class="p-6 space-y-4">
+                <div id="editor-ocr-review-body"></div>
+                <div class="flex justify-end">
+                    <button id="editor-ocr-review-close" type="button" class="btn bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 rounded-lg">Done</button>
+                </div>
+            </div>
+        </dialog>
+
+        <dialog id="editor-ocr-snip-dialog" closedby="any" aria-labelledby="editor-ocr-snip-title"
+            class="m-auto w-[calc(100%-2rem)] max-w-xl max-h-[calc(100%-2rem)] bg-gray-800 text-gray-300 rounded-lg border border-gray-700 shadow-xl backdrop:bg-black/75">
+            <div class="p-6 space-y-4">
+                <h2 id="editor-ocr-snip-title" class="text-xl font-bold text-white">Text in the Area</h2>
+                <textarea id="editor-ocr-snip-text" rows="8" class="w-full bg-gray-900 border border-gray-600 text-gray-300 rounded-lg p-2.5 font-sans" aria-label="Recognized text"></textarea>
+                <div class="flex justify-end gap-2">
+                    <button id="editor-ocr-snip-close" type="button" class="btn bg-gray-700 hover:bg-gray-600 text-white font-semibold px-4 py-2 rounded-lg">Close</button>
+                    <button id="editor-ocr-snip-copy" type="button" class="btn bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 rounded-lg">Copy</button>
+                </div>
+            </div>
+        </dialog>
     `,
     'delete-pages': () => `
         <h2 class="text-2xl font-bold text-white mb-4">Delete Pages</h2>
@@ -1405,77 +1464,46 @@ compress: () => `
 
     'ocr-pdf': () => `
     <h2 class="text-2xl font-bold text-white mb-4">OCR PDF</h2>
-    <p class="mb-6 text-gray-400">Convert scanned PDFs into searchable documents. Select one or more languages present in your file for the best results.</p>
+    <p class="mb-6 text-gray-400">Make scanned PDFs searchable. The recognized text is added to your PDF as it is: its pages, bookmarks and forms stay the same, and the file hardly grows. Select the languages in your file for the best results.</p>
     ${createFileInputHTML()}
     <div id="file-display-area" class="mt-4 space-y-2"></div>
-    
+
     <div id="ocr-options" class="hidden mt-6 space-y-4">
-        <div>
-            <label class="block mb-2 text-sm font-medium text-gray-300">Languages in Document</label>
-            <div class="relative">
-                <input type="text" id="lang-search" class="w-full bg-gray-900 border border-gray-600 text-white rounded-lg p-2.5 mb-2" placeholder="Search for languages...">
-                <div id="lang-list" class="max-h-48 overflow-y-auto border border-gray-600 rounded-lg p-2 bg-gray-900">
-                    ${Object.entries(tesseractLanguages).map(([code, name]) => `
-                        <label class="flex items-center gap-2 p-2 rounded-md hover:bg-gray-700 cursor-pointer">
-                            <input type="checkbox" value="${code}" class="lang-checkbox w-4 h-4 rounded text-indigo-600 bg-gray-700 border-gray-600 focus:ring-indigo-500">
-                            ${name}
-                        </label>
-                    `).join('')}
-                </div>
-            </div>
-             <p class="text-xs text-gray-500 mt-1">Selected: <span id="selected-langs-display" class="font-semibold">None</span></p>
-        </div>
-        
-        <!-- Advanced settings section -->
-        <details class="bg-gray-900 border border-gray-700 rounded-lg p-3">
-            <summary class="text-sm font-medium text-gray-300 cursor-pointer">Advanced Settings</summary>
-            <div class="mt-4 space-y-4">
-                <!-- Resolution Setting -->
-                <div>
-                    <label for="ocr-resolution" class="block mb-1 text-xs font-medium text-gray-400">Resolution</label>
-                    <select id="ocr-resolution" class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-2 text-sm">
-                        <option value="2.0">Standard (192 DPI)</option>
-                        <option value="3.0" selected>High (288 DPI)</option>
-                        <option value="4.0">Ultra (384 DPI)</option>
-                    </select>
-                </div>
-                <!-- Binarization Toggle -->
-                <label class="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
-                    <input type="checkbox" id="ocr-binarize" class="w-4 h-4 rounded text-indigo-600 bg-gray-700 border-gray-600">
-                    Binarize Image (Enhance Contrast for Clean Scans)
-                </label>
-                <!-- Character Whitelist -->
-                <div>
-                    <label for="ocr-whitelist" class="block mb-1 text-xs font-medium text-gray-400">Character Whitelist (Optional)</label>
-                    <input type="text" id="ocr-whitelist" class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-2 text-sm" placeholder="e.g., abcdefghijklmnopqrstuvwxyz0123456789$.,">
-                </div>
-            </div>
-        </details>
-        
+        ${ocrControlsHTML()}
         <button id="process-btn" class="btn-gradient w-full disabled:opacity-50" disabled>Start OCR</button>
     </div>
 
     <div id="ocr-progress" class="hidden mt-6 p-4 bg-gray-900 border border-gray-700 rounded-lg">
-        <p id="progress-status" class="text-white mb-2">Initializing...</p>
+        <p id="progress-status" class="text-white mb-2" role="status">Initializing...</p>
         <div class="w-full bg-gray-700 rounded-full h-4">
             <div id="progress-bar" class="bg-indigo-600 h-4 rounded-full transition-width duration-300" style="width: 0%"></div>
         </div>
-        <pre id="progress-log" class="mt-4 text-xs text-gray-400 max-h-32 overflow-y-auto bg-black p-2 rounded-md"></pre>
+        <button id="ocr-cancel" type="button" class="btn mt-4 bg-gray-700 text-white font-semibold px-4 py-2 rounded-lg hover:bg-gray-600">Cancel</button>
     </div>
 
     <div id="ocr-results" class="hidden mt-6">
         <h3 class="text-xl font-bold text-white mb-2">OCR Complete</h3>
-        <p class="mb-4 text-gray-400">Your searchable PDF is ready. You can also copy or download the extracted text below.</p>
+        <p id="ocr-summary" class="mb-4 text-gray-400"></p>
+        <details id="ocr-review-panel" class="hidden mb-4">
+            <summary id="ocr-review-title" class="text-sm font-medium text-indigo-300 cursor-pointer mb-2">Check Uncertain Words</summary>
+            <div id="ocr-review"></div>
+        </details>
         <div class="relative">
-            <textarea id="ocr-text-output" rows="10" class="w-full bg-gray-900 border border-gray-600 text-gray-300 rounded-lg p-2.5 font-sans" readonly></textarea>
+            <textarea id="ocr-text-output" rows="10" class="w-full bg-gray-900 border border-gray-600 text-gray-300 rounded-lg p-2.5 font-sans" readonly aria-label="Recognized text"></textarea>
             <button id="copy-text-btn" class="absolute top-2 right-2 btn bg-gray-700 hover:bg-gray-600 p-2 rounded-md" title="Copy to Clipboard">
                 <i data-lucide="clipboard-copy" class="w-4 h-4 text-gray-300"></i>
             </button>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
-            <button id="download-txt-btn" class="btn w-full bg-gray-700 text-white font-semibold py-3 rounded-lg hover:bg-gray-600">Download as .txt</button>
+            <div class="flex gap-2">
+                <select id="ocr-export-format" aria-label="Format of the text" class="bg-gray-700 border border-gray-600 text-white rounded-lg p-2 text-sm">
+                    ${Object.entries(EXPORT_TYPES).map(([format, { name, extension }]) => `<option value="${format}">${name} (.${extension})</option>`).join('')}
+                </select>
+                <button id="ocr-export-btn" class="btn flex-1 bg-gray-700 text-white font-semibold py-3 rounded-lg hover:bg-gray-600">Download Text</button>
+            </div>
             <button id="download-searchable-pdf" class="btn w-full bg-green-600 text-white font-semibold py-3 rounded-lg hover:bg-green-700">Download Searchable PDF</button>
         </div>
+        <button id="ocr-again-btn" type="button" class="mt-4 text-sm text-indigo-300 hover:text-indigo-200 underline">Recognize again with other settings</button>
     </div>
 `,
 

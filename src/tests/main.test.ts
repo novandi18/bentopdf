@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { PDFDocument } from 'pdf-lib';
 import * as pwa from '@/js/pwa';
@@ -39,6 +39,10 @@ describe('Home page', () => {
     listen.mockRestore();
     init(); // Not through an event, which would also reach the pages of the earlier tests.
   });
+
+  // A tool sets up some of its buttons 100 ms after it opens. This waits for that, so
+  // that it does not happen when the page of the test is gone.
+  afterEach(() => new Promise((resolve) => setTimeout(resolve, 120)));
 
   it('should set up offline support', () => {
     expect(pwa.setupPwa).toHaveBeenCalled();

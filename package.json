@@ -46,6 +46,7 @@
     "@fontsource/merriweather": "^5.3.1",
     "@matbee/libreoffice-converter": "2.7.2",
     "@mssio/qpdf-wasm": "1.1.0",
+    "@paddleocr/paddleocr-js": "^0.4.2",
     "@tailwindcss/vite": "^4.1.14",
     "cropperjs": "^1.6.1",
     "heic2any": "^0.0.4",
@@ -55,12 +56,13 @@
     "jspdf": "^3.0.3",
     "jszip": "^3.10.1",
     "lucide": "^0.545.0",
+    "onnxruntime-web": "^1.31.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^5.4.296",
     "sortablejs": "^1.15.6",
     "tailwindcss": "^4.1.14",
     "terser": "^5.44.0",
-    "tesseract.js": "^6.0.1",
+    "tesseract.js": "^7.0.0",
     "tiff": "^7.1.2",
     "utif": "^3.1.0"
   }

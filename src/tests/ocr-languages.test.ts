@@ -3,7 +3,10 @@ import { Blob as NodeBlob } from 'node:buffer';
 import { gzipSync } from 'node:zlib';
 import * as idb from 'idb-keyval';
 import { tesseractLanguages } from '@/js/config/tesseract-languages';
-import { downloadLanguage, ensureLanguages, getStoredLanguages, removeLanguage } from '@/js/utils/ocr-languages';
+import {
+  downloadLanguage, ensureLanguages, getStoredLanguages, LANGUAGE_VERSION, ORIENTATION_DATA, removeLanguage,
+} from '@/js/utils/ocr-languages';
+import assets from '../../scripts/ocr-assets.json';
 
 // -------------------- MOCKS --------------------
 vi.mock('idb-keyval', () => ({ get: vi.fn(), set: vi.fn(), del: vi.fn(), keys: vi.fn() }));
@@ -15,7 +18,7 @@ const unpacked = new Uint8Array([1, 2, 3, 4]);
 
 let store: Map<string, unknown>;
 let respond: (url: string) => Response;
-const downloads = () => vi.mocked(fetch).mock.calls.map(([url]) => /tesseract\.js-data\/(\w+)\//.exec(String(url))[1]);
+const downloads = () => vi.mocked(fetch).mock.calls.map(([url]) => /^\/tessdata\/[^/]+\/(\w+)\.traineddata\.gz$/.exec(String(url))[1]);
 
 // -------------------- TESTS --------------------
 describe('OCR languages', () => {
@@ -42,6 +45,18 @@ describe('OCR languages', () => {
     expect(await getStoredLanguages()).toEqual(['deu', 'ind']);
   });
 
+  it('should not list the data that finds out which way up a page is', async () => {
+    await downloadLanguage(ORIENTATION_DATA);
+    store.set(key('ind'), packed);
+    expect(await getStoredLanguages()).toEqual(['ind']);
+  });
+
+  it('should download from the app itself, where the build puts the files', async () => {
+    await downloadLanguage('ind');
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe(`/tessdata/${assets.tessdata.version}/ind.traineddata.gz`);
+    expect(LANGUAGE_VERSION).toBe(assets.tessdata.version);
+  });
+
   it('should store a language where Tesseract looks for it', async () => {
     await downloadLanguage('ind');
     expect(store.get(key('ind'))).toEqual(packed);
@@ -49,6 +64,7 @@ describe('OCR languages', () => {
 
   it.each([
     ['missing', () => new Response('', { status: 404 })],
+    ['a web page', () => new Response('<html>', { headers: { 'Content-Type': 'text/html' } })],
     ['incomplete', () => new Response(damaged)],
     ['empty', () => new Response('')],
   ])('should not store a file that is %s', async (_, response) => {
@@ -103,9 +119,13 @@ describe('OCR languages', () => {
     expect(await getStoredLanguages()).toEqual([]);
   });
 
-  it('should not offer languages whose files do not exist', () => {
+  it('should not offer languages whose files are not part of the build', () => {
     expect(tesseractLanguages).not.toHaveProperty('kur');
     expect(tesseractLanguages).not.toHaveProperty('tgl');
     expect(tesseractLanguages).toMatchObject({ kmr: expect.any(String), fil: expect.any(String) });
+
+    const files = Object.keys(assets.tessdata.files);
+    expect(Object.keys(tesseractLanguages).filter((code) => !files.includes(code))).toEqual([]);
+    expect(files).toContain(ORIENTATION_DATA);
   });
 });

@@ -1,4 +1,4 @@
-export const tesseractLanguages = {
+const allLanguages: Record<string, string> = {
     "eng": "English", "afr": "Afrikaans", "amh": "Amharic", "ara": "Arabic", "asm": "Assamese", "aze": "Azerbaijani",
     "aze_cyrl": "Azerbaijani - Cyrillic", "bel": "Belarusian", "ben": "Bengali", "bod": "Tibetan", "bos": "Bosnian",
     "bul": "Bulgarian", "cat": "Catalan; Valencian", "ceb": "Cebuano", "ces": "Czech", "chi_sim": "Chinese - Simplified",
@@ -20,3 +20,11 @@ export const tesseractLanguages = {
     "tgk": "Tajik", "tha": "Thai", "tir": "Tigrinya", "tur": "Turkish", "uig": "Uighur; Uyghur",
     "ukr": "Ukrainian", "urd": "Urdu", "uzb": "Uzbek", "uzb_cyrl": "Uzbek - Cyrillic", "vie": "Vietnamese", "yid": "Yiddish"
 };
+
+// A build can be limited to some languages, for example with OCR_LANGUAGES=eng,ind.
+// The files of the others are then not part of it. See scripts/prepare-engines.mjs.
+const included = String(import.meta.env.OCR_LANGUAGES ?? '').split(',').map(code => code.trim()).filter(Boolean);
+
+export const tesseractLanguages: Record<string, string> = included.length
+    ? Object.fromEntries(Object.entries(allLanguages).filter(([code]) => included.includes(code)))
+    : allLanguages;

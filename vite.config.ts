@@ -1,8 +1,27 @@
-import { defineConfig } from 'vite';
+import { defaultClientConditions, defineConfig, type Plugin } from 'vite';
 import tailwindcss from '@tailwindcss/vite'
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import { VitePWA } from 'vite-plugin-pwa';
 import { resolve } from 'path';
+import { readFileSync } from 'fs';
+
+// The program that runs the models of the AI text recognition. Its files are in a
+// folder with its version, see scripts/prepare-engines.mjs.
+const { version: ortVersion } = JSON.parse(readFileSync(resolve(__dirname, 'node_modules/onnxruntime-web/package.json'), 'utf8'));
+
+/**
+ * PaddleOCR.js comes with a worker of its own, 11 MB, which is not used: the one of
+ * src/js/ocr/engines/paddle-worker.ts is. Without its address in the code, it is not
+ * copied into the build.
+ */
+const withoutUnusedWorker = (): Plugin => ({
+  name: 'without-unused-paddleocr-worker',
+  enforce: 'pre',
+  transform(code, id) {
+    if (!id.includes('@paddleocr/paddleocr-js')) return null;
+    return { code: code.replace(/new URL\(\s*"\.\/assets\/worker-entry-[^"]+",\s*import\.meta\.url\s*\)/g, 'new URL("about:blank")'), map: null };
+  },
+});
 
 // LibreOffice (Word, Excel, and PowerPoint to PDF) needs threads, which browsers only
 // allow on cross-origin isolated pages. Keep in sync with nginx.conf.
@@ -46,7 +65,16 @@ export default defineConfig({
         globPatterns: ['**/*.{html,js,mjs,css,svg,png,woff2,wasm}'],
         globIgnores: [
           'libreoffice/**', // 80 MB, saved by src/js/utils/libreoffice.ts when needed.
-          'tesseract/*/tesseract-core-lstm.wasm.js', // Only for very old browsers.
+          // Of the six OCR engine files, a browser uses one to recognize text. Only
+          // the two for current browsers are saved here. The others are saved on first
+          // use: the ones for very old browsers, and the ones that find out which way
+          // up a page is.
+          'tesseract/*/tesseract-core{,-lstm,-simd,-relaxedsimd}.wasm.js',
+          'tessdata/**', // 170 MB of OCR languages, saved by src/js/utils/ocr-languages.ts.
+          // The AI text recognition: 100 MB of models, and its engine of 11 MB. Both
+          // are saved by src/js/utils/ocr-models.ts when they are first used.
+          'ocr-ai/**',
+          'assets/paddle-worker-*.js',
           '**/*-{cyrillic,greek,vietnamese,devanagari}*.woff2',
         ],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
@@ -62,6 +90,17 @@ export default defineConfig({
             handler: async ({ request }) => (await caches.match(request.url, { ignoreVary: true })) ?? fetch(request),
           },
           {
+            // The same for the engine of the AI text recognition, and src/js/utils/ocr-models.ts.
+            urlPattern: ({ url, sameOrigin }) => sameOrigin && /\/assets\/paddle-worker-.+\.js$/.test(url.pathname),
+            handler: async ({ request }) => (await caches.match(request.url, { ignoreVary: true })) ?? fetch(request),
+          },
+          {
+            // The OCR engine files that are not saved on the first visit.
+            urlPattern: ({ url, sameOrigin }) => sameOrigin && /\/tesseract\/.+\.js$/.test(url.pathname),
+            handler: 'CacheFirst',
+            options: { cacheName: 'ocr-engine', expiration: { maxEntries: 4 } },
+          },
+          {
             // Fallback fonts and stamps of the PDF editor, and the logos on the home page.
             urlPattern: /^https:\/\/(cdn\.jsdelivr\.net\/npm\/@embedpdf|mkt-cf\.pdffiller\.com)\//,
             handler: 'StaleWhileRevalidate',
@@ -71,9 +110,23 @@ export default defineConfig({
       },
     }),
   ],
+  define: {
+    // Limits the OCR languages of a build, for example OCR_LANGUAGES=eng,ind. Read by
+    // src/js/config/tesseract-languages.ts, and by scripts/prepare-engines.mjs.
+    'import.meta.env.OCR_LANGUAGES': JSON.stringify(process.env.OCR_LANGUAGES ?? ''),
+    // The same for the models of the AI text recognition, for example
+    // OCR_AI_MODELS=latin,chinese. Read by src/js/ocr/engines/paddle-models.ts.
+    'import.meta.env.OCR_AI_MODELS': JSON.stringify(process.env.OCR_AI_MODELS ?? ''),
+    'import.meta.env.ORT_VERSION': JSON.stringify(ortVersion),
+  },
+  // The worker of the AI text recognition loads its engine in parts.
+  worker: { format: 'es', plugins: () => [withoutUnusedWorker()] },
   server: { headers: isolationHeaders },
   preview: { headers: isolationHeaders },
   resolve: {
+    // ONNX Runtime without the address of its 30 MB WebAssembly program in the code,
+    // which would be copied into the build. The program is in public/ort, compressed.
+    conditions: [...defaultClientConditions, 'onnxruntime-web-use-extern-wasm'],
     alias: {
       stream: 'stream-browserify',
       zlib: 'browserify-zlib',
@@ -82,7 +135,7 @@ export default defineConfig({
   optimizeDeps: {
     // Listed because Vite would otherwise find these lazily imported
     // packages only on first use, and reload the page in the middle of the work.
-    include: ['@matbee/libreoffice-converter/browser', '@embedpdf/snippet'],
+    include: ['@matbee/libreoffice-converter/browser', '@embedpdf/snippet', '@paddleocr/paddleocr-js', 'onnxruntime-web'],
     // Optimizing it would separate it from its worker and WebAssembly files.
     exclude: ['@mssio/qpdf-wasm'],
   },
