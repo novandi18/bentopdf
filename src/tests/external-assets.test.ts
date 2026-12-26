@@ -10,7 +10,7 @@ const ALLOWED_IN_PAGES = [
   'https://mkt-cf.pdffiller.com/mrk/350/images/_global/logos/security-badges/logo-gdpr.svg',
   'https://mkt-cf.pdffiller.com/mrk/350/images/_global/logos/security-badges/logo-hipaa.svg',
 ];
-const ALLOWED_IN_CODE = ['https://cdn.jsdelivr.net/npm/@tesseract.js-data/']; // The OCR languages.
+const ALLOWED_IN_CODE: string[] = [];
 
 const LOADING_ELEMENTS = 'link[href], script[src], img[src], iframe[src], source[src], video[src]';
 const read = (path: string) => readFileSync(path, 'utf8');
@@ -36,9 +36,10 @@ describe('External assets', () => {
       .filter((name) => /\.(ts|css)$/.test(name) && !name.startsWith('tests'));
     expect(sources.length).toBeGreaterThan(50);
 
+    expect(findUrls("fetch(`https://cdn.example.com/npm/data/${code}.gz`)")).toHaveLength(1); // The search works.
+
     const urls = sources.flatMap((name) => findUrls(read(join('src', name))));
     const isAllowed = (url: string) => ALLOWED_IN_CODE.some((prefix) => url.startsWith(prefix));
-    expect(urls.some(isAllowed)).toBe(true); // The search works.
     expect(urls.filter((url) => !isAllowed(url))).toEqual([]);
   });
 });

@@ -1,0 +1,486 @@
+{
+  "tessdata": {
+    "version": "4.0.0_best_int",
+    "source": "https://cdn.jsdelivr.net/npm/@tesseract.js-data/{code}@1.0.0/4.0.0_best_int/{code}.traineddata.gz",
+    "files": {
+      "afr": {
+        "size": 1834273,
+        "sha256": "oqnsFjHk0agPiVGL1gxoBGTTuHr6FIMXiFnBrxn9yd8="
+      },
+      "amh": {
+        "size": 2366946,
+        "sha256": "8WRISf1q+1h/ey/qGbAqXAoqLxOMsE/3zwJyzmbii4A="
+      },
+      "ara": {
+        "size": 1661906,
+        "sha256": "9HRsRLAjQt1bPU8BmAAPR9fEnxoinmPg9DbAWS3Nljk="
+      },
+      "asm": {
+        "size": 1469955,
+        "sha256": "2SyLfMpE0+Gc+KqsCY7KdKywRKnWjsYUWBr+sXwXqiA="
+      },
+      "aze": {
+        "size": 1664212,
+        "sha256": "JlLywl10WC9Nzg3sb+b5xPDORFyTFkLMadtwevBN6KM="
+      },
+      "aze_cyrl": {
+        "size": 996769,
+        "sha256": "ryshDDvMEvPdDZ3fiM6yR3F9QyRGcwFDPVpK4gvrgF0="
+      },
+      "bel": {
+        "size": 2106984,
+        "sha256": "ZC/SDrBK5isheADLOdCb7gMFVMzuN3UcxOTtqspRysI="
+      },
+      "ben": {
+        "size": 1373429,
+        "sha256": "p8H9Fwt5bWuNAbQB1L/MVECfR7MTogDp43Vs4g10JyU="
+      },
+      "bod": {
+        "size": 1269959,
+        "sha256": "5DqOlv932Qwlv0AbUoK951jZ0UddcBfIxve/pAOa2xw="
+      },
+      "bos": {
+        "size": 1155304,
+        "sha256": "MwTeCY298Abrs2XU9Rh2hujrfnc4mawdHS1lpgRi7Hw="
+      },
+      "bul": {
+        "size": 1411343,
+        "sha256": "o4/bqTZzFtrR1ZVCepdXVujDE2f8lKZTDQEoJ4M9uNc="
+      },
+      "cat": {
+        "size": 639438,
+        "sha256": "EAPqdJDYyIuTCO1d6tk2kQpmL8mkIizVNrkqFxeOQes="
+      },
+      "ceb": {
+        "size": 487818,
+        "sha256": "MxruuSGsxdLmsU8JnFm8HX/n+zNV80rAxzBgYxnFzKM="
+      },
+      "ces": {
+        "size": 2225029,
+        "sha256": "HqM6i2+anBimquRKce2ga7/cIG/lPPH8gSH7dN75kWY="
+      },
+      "chi_sim": {
+        "size": 1718768,
+        "sha256": "uKI/EMfeUAiR60WKitycxYq38kLwi30Un16a6krV23w="
+      },
+      "chi_tra": {
+        "size": 1656239,
+        "sha256": "Ef4mENqwXYqIDQLxk85wID9MS74GG5h9VSmiwDiiJ0M="
+      },
+      "chr": {
+        "size": 288203,
+        "sha256": "vaq9gLiMFBOCtR5QRjgl1Qr+ArXNcnQSzypi6a8/w28="
+      },
+      "cym": {
+        "size": 1363985,
+        "sha256": "mqHlqVPDJBt0+YlCUt5RY3xdG6GhHBz3cvbbfP8MqTU="
+      },
+      "dan": {
+        "size": 1845116,
+        "sha256": "avGgfCKJS3KOvHXw/QyFGeygAs+rbakD601i4k8WOrw="
+      },
+      "deu": {
+        "size": 1333102,
+        "sha256": "MGxCgNDL7Ub7/3J0hr1DuScwGBuugPVpQaCR82O98os="
+      },
+      "dzo": {
+        "size": 384320,
+        "sha256": "CfqelFaCFjSp/OQ14x/Zu5sQJEnRK1uTjIqxK4VfQVs="
+      },
+      "ell": {
+        "size": 1324749,
+        "sha256": "6KKTq7OY7EeRdsFXWu8k4rrLBhHHE/P6mW+X8M2Zb7M="
+      },
+      "eng": {
+        "size": 2952873,
+        "sha256": "RbTLNGckrBd08cNvQvGCuIe82yjr5j5v/5CsQfP8/5E="
+      },
+      "enm": {
+        "size": 1991361,
+        "sha256": "/kPKAyje1H/7MS8UoWWXKaeUfpGSZVcWcBN760ny8Fs="
+      },
+      "epo": {
+        "size": 2144471,
+        "sha256": "NOicT2Jsh/2n/hdpt0h3WzIYabLLyxeUSUKlA7OY8Vw="
+      },
+      "est": {
+        "size": 3101722,
+        "sha256": "J6PdtOxANIw2J3RjKFIhyGON5KwSbn2oivNoN9Lbmko="
+      },
+      "eus": {
+        "size": 2240649,
+        "sha256": "5aS6MmVCckYvOoeWWumBKpi3h/TUN91jkUuFscK/jqc="
+      },
+      "fas": {
+        "size": 424507,
+        "sha256": "tYRzYOJfZGxVRJ8f6T7uV9U+QGomXq0jdOcyC/C4ICU="
+      },
+      "fil": {
+        "size": 1506936,
+        "sha256": "c+KvDK2FRKUzWB9qA2yjEso8RbydUUUbGZea5DE9oAM="
+      },
+      "fin": {
+        "size": 3795323,
+        "sha256": "E4xZ9qC+9o/ZjYuvVlR39c21GYv8SmjlWO/TtqV6yt0="
+      },
+      "fra": {
+        "size": 707406,
+        "sha256": "1hETlnKzdSxwl+Zx5KHZIJ39N/KusIHvZIf7ozUeklU="
+      },
+      "frk": {
+        "size": 3362304,
+        "sha256": "Ihhvnq5VzcE4RupNWG8k+f5kdlxUAMQcLEblWou3Nb4="
+      },
+      "frm": {
+        "size": 1000934,
+        "sha256": "ju3CrnS2sa9l+OMrQwCobmn8jFy2AesjSMeWAZmLP80="
+      },
+      "gle": {
+        "size": 678843,
+        "sha256": "iaHsoRr/DmIoC9qmwDROsd52W2cFiny6zpW/W4tLe+Q="
+      },
+      "glg": {
+        "size": 1743024,
+        "sha256": "lQ/nfdkhjSv2Qu60I6t4/Cs8fatHxUysbMri0fgYF/g="
+      },
+      "grc": {
+        "size": 1091626,
+        "sha256": "WQCyvxJtodmPPVqr7qhx8+c4YyPuYpK+BpvH7StqFc8="
+      },
+      "guj": {
+        "size": 1219824,
+        "sha256": "8jvsPwL+yjcfs3/hcz/KlIga83bcBu3mFoylQGjyDvw="
+      },
+      "hat": {
+        "size": 1515839,
+        "sha256": "6OMblLVGyEBznWnpBmYzzTNsk5rV/9r4GsrF5A/2ouI="
+      },
+      "heb": {
+        "size": 580576,
+        "sha256": "nHC1JCANrnf7JeNWdWbu5gDMvK6a64lyKZDMrg6E6AU="
+      },
+      "hin": {
+        "size": 1389692,
+        "sha256": "87ag0yDfONiGF4zdcnuQ2/nfPbBTrbMr2c9z8EY82gc="
+      },
+      "hrv": {
+        "size": 2290948,
+        "sha256": "MlbNUhZcuC9fE2Jk2vaO5UMg7mj61qSp3f0bwYYfgGo="
+      },
+      "hun": {
+        "size": 2854466,
+        "sha256": "mf6xrGGN3TmULWRvHfeS5b1FBN9F4e9o5H31HbR2ou0="
+      },
+      "iku": {
+        "size": 1463630,
+        "sha256": "RsUHbhG3WdvaJvVhcWUxZ1yxK7EqAYJVGCnbh4CdgIE="
+      },
+      "ind": {
+        "size": 1194182,
+        "sha256": "qIltL1hKW6rnPWWLhrdlrMexW3ugXgFPYrGiojtpmpE="
+      },
+      "isl": {
+        "size": 1696807,
+        "sha256": "ACoLNm8OlsBqZYlgM7CquzE8bMTG2cnMoJad7hH/H1Y="
+      },
+      "ita": {
+        "size": 1660998,
+        "sha256": "9wL8+tKXzgKO3jYm0UZ7Z5OfI/8jWV+brdVGgc8lpNM="
+      },
+      "ita_old": {
+        "size": 1784533,
+        "sha256": "t0FlZ9aA0XQRKPNJSuOCP7xg77GrE5t0lM2s/+l6YmQ="
+      },
+      "jav": {
+        "size": 1645119,
+        "sha256": "Kk+VndArwgE/lYKXwciXsln4w7EEZZJl1FfISbJoorw="
+      },
+      "jpn": {
+        "size": 2030256,
+        "sha256": "K2Pr+/FITeSgjOU7Ke+YocF2WKk8vTistmXX0xbQvog="
+      },
+      "kan": {
+        "size": 1914250,
+        "sha256": "POL4c/OoNx6CqFwgT8+uFjXgG1eWvibfBhDmkWy1TPA="
+      },
+      "kat": {
+        "size": 1088063,
+        "sha256": "dFBeI4sgj8MEcWVLn2lL2gjlIc3HyKXghG0TQO1YWJk="
+      },
+      "kat_old": {
+        "size": 372117,
+        "sha256": "W9oNADb+14GwJSokteu9E36TQ+FnEwbDlGp2LqobJIk="
+      },
+      "kaz": {
+        "size": 2137822,
+        "sha256": "PJNwjCQHIhlNRzkxwJfgnwJRD+i3WT+gwzzrkO6HCVo="
+      },
+      "khm": {
+        "size": 1064461,
+        "sha256": "86q2MBslcO581s0FEJThxPB1oKfu60/xEefmepvAEsk="
+      },
+      "kir": {
+        "size": 4448704,
+        "sha256": "MclXmEF0S8U9z1k5KmPrd+PqZI9n71MQZyDDnSMoElY="
+      },
+      "kmr": {
+        "size": 1910803,
+        "sha256": "aBHyeBA86u3E2GDh2190u9x/8NVZX+czGpvZtKCSO4w="
+      },
+      "kor": {
+        "size": 1572336,
+        "sha256": "eMISdqsUybtzTYO+EFXZ/lRppOfpd8Ua04W+VzfmESY="
+      },
+      "lao": {
+        "size": 3699720,
+        "sha256": "ZgMG1KQpQUJiVscjp9bTtl+B5sQo5fg9XyUYCkhtABE="
+      },
+      "lat": {
+        "size": 1739234,
+        "sha256": "IhAcKPj5s+CwilJqPniVuzGdHodmhKFQkBwuhYAGDjE="
+      },
+      "lav": {
+        "size": 1318441,
+        "sha256": "CLwtX9nGahiT8sThMeNBAyH0B55tQYEImHBr5JrgKpw="
+      },
+      "lit": {
+        "size": 1901451,
+        "sha256": "uN2fE+5lcM15G24HQXaCPwD88sgQLA03tmXncjkzzZE="
+      },
+      "mal": {
+        "size": 2794667,
+        "sha256": "pKWyRHSInbvplDuzy3skgZwc1ZTy83E0C7qDww/YG/A="
+      },
+      "mar": {
+        "size": 1966154,
+        "sha256": "5MINZJq2RuHUbaNfRdNX7qJbfyivSwp68+IFq69r54g="
+      },
+      "mkd": {
+        "size": 719182,
+        "sha256": "BDyglocaS1i7GzvKNMZ5MYfgYKEvPROEq05tjXfouAI="
+      },
+      "mlt": {
+        "size": 1164274,
+        "sha256": "dWuMGWK41o3Vo4aLYQb0kATU9muHfJwBjIipodn/B6w="
+      },
+      "msa": {
+        "size": 1177136,
+        "sha256": "Na5JC5lGLQTPTip5hdmPC6XhDKYq2xOu2gcMbxeD8Jc="
+      },
+      "mya": {
+        "size": 2691297,
+        "sha256": "pqwyn7xhqQLAW7EOx6hj6Zg+PaZdxVj+HbkJthr2fOQ="
+      },
+      "nep": {
+        "size": 1594252,
+        "sha256": "zaF/X3wYqBFnvkTOT1RdCyRPiwCRLVX2VorAjQ4POw4="
+      },
+      "nld": {
+        "size": 3005696,
+        "sha256": "otkEtt3E/rDTHs/Nc2GlVBAueqLieMVPT8Ap4NCBVXE="
+      },
+      "nor": {
+        "size": 2490241,
+        "sha256": "bF2RpbaE2jh7/PFrOLro2UdxgS3J73BrQTxyjKHTfJM="
+      },
+      "ori": {
+        "size": 1058704,
+        "sha256": "tC9g4EYNr4FJUu0bI5cj+aTExpSimrAW13KgLGjvXdw="
+      },
+      "osd": {
+        "size": 4320130,
+        "sha256": "vgKN2qyLA0Arksv1JgdcBo7Dmp8du811Nt3bmyIgmTQ="
+      },
+      "pan": {
+        "size": 1396216,
+        "sha256": "EGJK4EDrlnMW/LGhhDQheGpIVCsi7y/dUK/ADeWNJ7U="
+      },
+      "pol": {
+        "size": 2642356,
+        "sha256": "og/exP+Z2PjoTHCNo+QqTpNcJoYwVaDtiK71xmpZuRs="
+      },
+      "por": {
+        "size": 1392239,
+        "sha256": "2s68E4bdqvg4n4EJQjbMoNaQiXzeaT1Iy9qogchuK0w="
+      },
+      "pus": {
+        "size": 1420364,
+        "sha256": "aJs2nBCRB8TfHNEzRGud4LELeXBqBw1MNdyIWlJ2QQU="
+      },
+      "ron": {
+        "size": 1692160,
+        "sha256": "PC9VC2Np9DJUrfY3z+EIjHtvr/PQOCVVIZMVESokWCo="
+      },
+      "rus": {
+        "size": 2679598,
+        "sha256": "9R9e3JkiSf+bcKInsi8kLfpHsrG7x64Op0kIZAwQH2o="
+      },
+      "san": {
+        "size": 5707023,
+        "sha256": "8e1+Yi8BXJyrpcKEOgbe7pNDlV59V6ONlqp5tD4VSRY="
+      },
+      "sin": {
+        "size": 1138317,
+        "sha256": "AtNLH2Vl0mmR+iVgXAu93T452e7+Rx/OS4on/pNj7JQ="
+      },
+      "slk": {
+        "size": 2377899,
+        "sha256": "g5NQUJwG5JhEjjXOn68T4ksoFQstXMObkAp1HFAJEn8="
+      },
+      "slv": {
+        "size": 1346857,
+        "sha256": "I1UICMWuBFosbKvLigOlIjn/6vRVcdESATXdxjLQIfE="
+      },
+      "spa": {
+        "size": 2100190,
+        "sha256": "QL5S+XtdTrdGAHPcH5TNVGsnFQMzwL+FTtfnEy22vOs="
+      },
+      "spa_old": {
+        "size": 1651913,
+        "sha256": "nk0SGWe1MqAp5lv2KP/VeETM3A4Ju/zv2c69C0QJ6dQ="
+      },
+      "sqi": {
+        "size": 962962,
+        "sha256": "qEAjxk4cCRD4/dwl0T8tvhFXzi9HirtIrcgBPemxCPE="
+      },
+      "srp": {
+        "size": 1537929,
+        "sha256": "SoZOukbeSnwmT8PDS2PbaIkhjrUe78XTjF6qxUjVjJY="
+      },
+      "srp_latn": {
+        "size": 1774421,
+        "sha256": "2yg7u7SAKi+cJxvwDBXuxxyKjPBFKX9bFyqN/NP77dk="
+      },
+      "swa": {
+        "size": 1094930,
+        "sha256": "dMe9UfFzo/F0+8iq+HOIGao2AAVmhXkpumZ5rVos9x8="
+      },
+      "swe": {
+        "size": 2503095,
+        "sha256": "tg2f6n5XDRHW/fJsjQ7x1jtJIiMTdzzmZ3ftCPog3Fo="
+      },
+      "syr": {
+        "size": 1607141,
+        "sha256": "LnOd6wUiJGeFNJ+Ozwv+C40rj3Q8HGfUtjGxL8gXnrQ="
+      },
+      "tam": {
+        "size": 1446167,
+        "sha256": "LEslXt6Hkxy1bCClsrjizaSRPjT7PklX+bngTqBp/yE="
+      },
+      "tel": {
+        "size": 1735518,
+        "sha256": "i0eIld/B9da67m+ObPhKhzeT3YlIEkMVQ3/y3DjUn+Q="
+      },
+      "tgk": {
+        "size": 1164174,
+        "sha256": "Zg+EdsVjXJP4OVX3vc58LEW8aFRjqcE5spLH9YU94Ok="
+      },
+      "tha": {
+        "size": 896631,
+        "sha256": "RVClUFGE0bec8QQW1bGeZDAB2VQR1ecXlU3Sb+7zrnQ="
+      },
+      "tir": {
+        "size": 295477,
+        "sha256": "ZH8dHk90JiolPM52uoNbs76ddLgmjJgjzHlIMrXsjBo="
+      },
+      "tur": {
+        "size": 2141291,
+        "sha256": "OEug3CgEBFG3gY19YOCojfDTAD+loB1xOkaHebw9jAQ="
+      },
+      "uig": {
+        "size": 1850426,
+        "sha256": "O+M6ZXdfPb/XLA/rC2aj8hmLsUN4U3q3cPWD6x+futc="
+      },
+      "ukr": {
+        "size": 2114206,
+        "sha256": "6ieJoK2Z/4S/0lKnQQoehmGnvFrKpBVz0jtUtxRGqkw="
+      },
+      "urd": {
+        "size": 1023740,
+        "sha256": "nhhgRAM5VDyTX8p87izlrHQrHRJJxLpZgjhc4Z0jCW8="
+      },
+      "uzb": {
+        "size": 3116151,
+        "sha256": "Ftf0oK+HIiJ+pEfJmiFZ8aGGrxN8OS/4yutp8tTO7iA="
+      },
+      "uzb_cyrl": {
+        "size": 832890,
+        "sha256": "gA0ixZtSW3FQFeG/OrpJ6YoNYwkwXiRUkPZ2mGhfiEI="
+      },
+      "vie": {
+        "size": 1423003,
+        "sha256": "IoT2EPJiobGeyN+fGWuf9s443bSmYynpmJQd9LiWHI0="
+      },
+      "yid": {
+        "size": 445286,
+        "sha256": "kLPGA+U3J6mWoRu2yfkoHPiT7ZJ1zu1OCyfLvHxTDeg="
+      }
+    }
+  },
+  "models": {
+    "version": "PP-OCRv5",
+    "source": "https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/{code}_onnx_infer.tar",
+    "files": {
+      "detection": {
+        "name": "PP-OCRv5_mobile_det",
+        "size": 4843520,
+        "sha256": "eBBWBGye13oVyUaBYF22oPYjF8LpzOaTHHHaJHjUvDA="
+      },
+      "latin": {
+        "name": "latin_PP-OCRv5_mobile_rec",
+        "size": 8069120,
+        "sha256": "D9hjQSTYcdJUkjEdoHdRe6O0J36meg3snkbOU3l4x8s="
+      },
+      "eslav": {
+        "name": "eslav_PP-OCRv5_mobile_rec",
+        "size": 7915520,
+        "sha256": "SePUhZjmrtBeqnybCnWatCYdkCHf8tcYSdTxyVt50ws="
+      },
+      "cyrillic": {
+        "name": "cyrillic_PP-OCRv5_mobile_rec",
+        "size": 8079360,
+        "sha256": "P1ZX3pLpDt62NINCSq3PGcruVxtF01r3WhY6LKV2omA="
+      },
+      "greek": {
+        "name": "el_PP-OCRv5_mobile_rec",
+        "size": 7833600,
+        "sha256": "emm0g9qhom+eR4qiSUnbECUuTMcjDR8dV932tNv3LNQ="
+      },
+      "arabic": {
+        "name": "arabic_PP-OCRv5_mobile_rec",
+        "size": 8028160,
+        "sha256": "m9OshTAhHJYaFzSWBZttEpF+8vtYfzAU8SjZmshCJzE="
+      },
+      "devanagari": {
+        "name": "devanagari_PP-OCRv5_mobile_rec",
+        "size": 7936000,
+        "sha256": "IcvcsMVlaSNQA1m6BTuBT8YInb/6XlAXEl2GVMBVGBc="
+      },
+      "thai": {
+        "name": "th_PP-OCRv5_mobile_rec",
+        "size": 7915520,
+        "sha256": "GZv5P+DAVRYr7v8ccXP338WCLXgRwH7vsYVD9DD3G10="
+      },
+      "tamil": {
+        "name": "ta_PP-OCRv5_mobile_rec",
+        "size": 7905280,
+        "sha256": "5FTYkQuoDQU1WpBJs9ND9YZiRsFe1cIuC9ls0egDKhc="
+      },
+      "telugu": {
+        "name": "te_PP-OCRv5_mobile_rec",
+        "size": 7925760,
+        "sha256": "ci4OYUwdqwM/rfWY1cPjL4gbh0vvmiDmCznqsEMurcU="
+      },
+      "korean": {
+        "name": "korean_PP-OCRv5_mobile_rec",
+        "size": 13537280,
+        "sha256": "Vo7YtDomCtyfSE2SEF5CXqjN34zhaUDBd7wShkz7DrA="
+      },
+      "chinese": {
+        "name": "PP-OCRv5_mobile_rec",
+        "size": 16701440,
+        "sha256": "9+eSvINvNufviVrUfEJtdbC3WxZQyqbWP+lBhEH/uow="
+      }
+    }
+  }
+}

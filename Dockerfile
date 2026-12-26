@@ -8,6 +8,15 @@ RUN npm ci
 
 COPY . .
 
+# The build downloads the OCR languages (170 MB) into the image. To include only some
+# of them: docker build --build-arg OCR_LANGUAGES=eng,ind .
+ARG OCR_LANGUAGES=""
+ENV OCR_LANGUAGES=$OCR_LANGUAGES
+# The same for the models of the AI text recognition (100 MB), for example
+# --build-arg OCR_AI_MODELS=latin,chinese, or OCR_AI_MODELS=none to leave it out.
+ARG OCR_AI_MODELS=""
+ENV OCR_AI_MODELS=$OCR_AI_MODELS
+
 # Build without type checking (vite build only)
 RUN npm run build -- --mode production
 
