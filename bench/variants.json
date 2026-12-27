@@ -1,0 +1,113 @@
+{
+  "before": {
+    "enhance": "off",
+    "layout": "off",
+    "tuning": {
+      "pageMode": 6,
+      "wordPlaces": false
+    }
+  },
+  "plain": {
+    "enhance": "off",
+    "layout": "off"
+  },
+  "psm6": {
+    "tuning": {
+      "pageMode": 6
+    }
+  },
+  "psm4": {
+    "tuning": {
+      "pageMode": 4
+    }
+  },
+  "psm11": {
+    "tuning": {
+      "pageMode": 11
+    }
+  },
+  "noenhance": {
+    "enhance": "off"
+  },
+  "auto": {
+    "enhance": "auto"
+  },
+  "level": {
+    "enhance": [
+      "level"
+    ]
+  },
+  "border": {
+    "enhance": [
+      "border"
+    ]
+  },
+  "levelborder": {
+    "enhance": [
+      "level",
+      "border"
+    ]
+  },
+  "median": {
+    "enhance": [
+      "median"
+    ]
+  },
+  "nolayout": {
+    "layout": "off"
+  },
+  "tables": {
+    "layout": "tables"
+  },
+  "full": {
+    "layout": "full"
+  },
+  "spread": {
+    "tuning": {
+      "wordPlaces": false
+    }
+  },
+  "nonumbers": {
+    "tuning": {
+      "numbers": false
+    }
+  },
+  "withArabic": {
+    "languages": [
+      "eng",
+      "fra",
+      "deu",
+      "ara"
+    ]
+  },
+  "withRussian": {
+    "languages": [
+      "eng",
+      "fra",
+      "deu",
+      "rus"
+    ]
+  },
+  "russianArabic": {
+    "languages": [
+      "rus",
+      "ara"
+    ]
+  },
+  "chineseArabic": {
+    "languages": [
+      "chi_sim",
+      "ara"
+    ]
+  },
+  "onlyRussian": {
+    "languages": [
+      "rus"
+    ]
+  },
+  "onlyGerman": {
+    "languages": [
+      "deu"
+    ]
+  }
+}

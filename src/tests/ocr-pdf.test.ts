@@ -1,9 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { setupOcrTool } from '@/js/logic/ocr-pdf';
-import { describePages, rememberedLanguages, setupOcrControls } from '@/js/ocr/controls';
-import { analyzeDocument, applyTextLayer, recognizeDocument } from '@/js/ocr/pipeline';
+import { forget, forgetOld } from '@/js/ocr/checkpoint';
+import { describeEngine, describePages, describeSuggestion, rememberedLanguages, setupOcrControls } from '@/js/ocr/controls';
+import { analyzeDocument, applyTextLayer, inspectPdf, recognizeDocument } from '@/js/ocr/pipeline';
 import type { RecognizeHooks } from '@/js/ocr/pipeline';
 import { mountReview } from '@/js/ocr/review';
+import { suggestLanguages } from '@/js/ocr/suggest';
+import type { Suggestion } from '@/js/ocr/suggest';
 import type { OcrResult, PageInfo, PageKind } from '@/js/ocr/types';
 import { state } from '@/js/state';
 import { showAlert, toolTemplates } from '@/js/ui';
@@ -22,10 +25,16 @@ vi.mock('@/js/ocr/pipeline', async () => ({
   analyzeDocument: vi.fn(),
   recognizeDocument: vi.fn(),
   applyTextLayer: vi.fn(),
+  inspectPdf: vi.fn(() => ({ isSigned: false, isEncrypted: false })),
+  SIGNED_WARNING: 'This PDF is digitally signed. Changing it makes the signature invalid.',
   isAbortError: (e: Error) => e?.name === 'AbortError',
   selectPages: (await import('@/js/ocr/pages')).selectPages,
 }));
 vi.mock('@/js/ocr/review', () => ({ mountReview: vi.fn(() => ({ destroy: vi.fn() })) }));
+// The real one keeps what was read in the browser.
+vi.mock('@/js/ocr/checkpoint', () => ({ forget: vi.fn(), forgetOld: vi.fn() }));
+// The real one reads pages with the engines.
+vi.mock('@/js/ocr/suggest', () => ({ suggestLanguages: vi.fn(async () => null) }));
 
 // -------------------- HELPERS --------------------
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -85,6 +94,51 @@ describe('OCR tool', () => {
 
   afterEach(() => vi.restoreAllMocks());
 
+  it('should look for the languages of the scans while the settings are made', async () => {
+    vi.mocked(suggestLanguages).mockResolvedValue({ scripts: [{ name: 'Latin alphabet', languages: ['eng', 'ind'], language: 'ind' }] });
+    await open();
+    await vi.waitFor(() => expect(control<HTMLElement>('suggestion').hidden).toBe(false));
+    const [bytes, pages, hooks] = vi.mocked(suggestLanguages).mock.calls[0];
+    expect(new TextDecoder().decode(bytes as Uint8Array)).toBe('%PDF-1.7 a scan');
+    // The pages that are scans, counted from 0.
+    expect(pages).toEqual(INFOS.filter(({ kind }) => kind === 'scanned').map(({ pageIndex }) => pageIndex));
+    expect(hooks.selected).toEqual([]);
+    expect(control<HTMLElement>('suggestionText').textContent).toBe('The text looks like Indonesian.');
+
+    control<HTMLElement>('useSuggestion').click();
+    expect(byId<HTMLButtonElement>('process-btn').disabled).toBe(false);
+    await run();
+    expect(vi.mocked(recognizeDocument).mock.calls[0][1].languages).toEqual(['ind']);
+  });
+
+  it.each([
+    ['the work starts', async () => {
+      change(language('eng'), true);
+      await run();
+    }],
+    ['the tool is left', async () => byId('back-to-grid').click()],
+  ])('should stop looking for the languages when %s', async (_, act) => {
+    let stopped: AbortSignal;
+    // The look takes longer than someone needs to choose a language.
+    vi.mocked(suggestLanguages).mockImplementation((_, __, { signal }) => {
+      stopped = signal;
+      return new Promise(() => {});
+    });
+    await open();
+    await vi.waitFor(() => expect(stopped).toBeDefined());
+    expect(stopped.aborted).toBe(false);
+
+    await act();
+    expect(stopped.aborted).toBe(true);
+    expect(control<HTMLElement>('suggestion').hidden).toBe(true);
+  });
+
+  it('should not look for the languages of a file without scans', async () => {
+    await open([{ pageIndex: 0, kind: 'text', textLength: 500, imageCoverage: 0, isOwn: false }]);
+    await tick();
+    expect(suggestLanguages).not.toHaveBeenCalled();
+  });
+
   it('should look at the pages of the file at once, and tell what it would do', async () => {
     setupOcrTool();
     expect(control<HTMLElement>('summary').textContent).toBe('');
@@ -98,6 +152,15 @@ describe('OCR tool', () => {
     change(language('eng'), true);
     expect(byId<HTMLButtonElement>('process-btn').disabled).toBe(false);
     expect(control<HTMLElement>('selected').textContent).toBe('English');
+    expect(control<HTMLElement>('warning').textContent).toBe('');
+  });
+
+  it('should warn that adding text makes a digital signature invalid', async () => {
+    vi.mocked(inspectPdf).mockReturnValueOnce({ isSigned: true, isEncrypted: false });
+    await open();
+    await vi.waitFor(() => expect(control<HTMLElement>('warning').textContent)
+      .toBe('This PDF is digitally signed. Changing it makes the signature invalid.'));
+    expect(new TextDecoder().decode(vi.mocked(inspectPdf).mock.calls[0][0])).toBe('%PDF-1.7 a scan');
   });
 
   it('should not look at the same file again when the tool is set up again', async () => {
@@ -200,6 +263,118 @@ describe('OCR tool', () => {
     expect(isShown('ocr-progress')).toBe(false);
   });
 
+  describe('when the work is stopped after pages were read', () => {
+    /** Reads the last page that was asked for, and then waits until it is stopped. */
+    const readOnePage = () => vi.mocked(recognizeDocument).mockImplementation((_, __, hooks) => {
+      hooks.onPage(recognized().pages[1]);
+      return new Promise((_, reject) => hooks.signal.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError'))));
+    });
+
+    async function stop() {
+      await open();
+      change(language('eng'), true);
+      await run();
+      byId('ocr-cancel').click();
+      await tick();
+    }
+
+    it('should keep what is read, to go on with the work later', async () => {
+      await open();
+      // What nobody went on with is forgotten when the tool is opened.
+      expect(forgetOld).toHaveBeenCalledTimes(1);
+      change(language('eng'), true);
+      await run();
+      expect(vi.mocked(recognizeDocument).mock.calls[0][2].resume).toBe(true);
+      expect(isShown('ocr-stopped')).toBe(false);
+    });
+
+    it('should offer what was read, and show it as the result', async () => {
+      readOnePage();
+      await stop();
+      expect(isShown('ocr-options')).toBe(true);
+      expect(isShown('ocr-stopped')).toBe(true);
+      expect(byId('ocr-stopped-text').textContent).toBe('Stopped after 1 of 2 pages. What was read is kept on this device: start again to go on from there.');
+      expect(byId('ocr-use-partial').textContent).toBe('Use the Page That Was Read');
+
+      byId('ocr-use-partial').click();
+      expect(isShown('ocr-options')).toBe(false);
+      expect(isShown('ocr-results')).toBe(true);
+      expect(byId('ocr-summary').textContent).toBe('Found 2 words on 1 page. 1 page was not read.');
+      expect(byId<HTMLTextAreaElement>('ocr-text-output').value).toBe('Hello world');
+
+      byId('download-searchable-pdf').click();
+      await tick();
+      const [, result] = vi.mocked(applyTextLayer).mock.calls[0];
+      expect(result).toMatchObject({ engine: 'tesseract', languages: ['eng'], failed: [] });
+      expect(result.pages.map(({ pageIndex }) => pageIndex)).toEqual([2]);
+      // The text is in a PDF now: nothing is left to go on with.
+      expect(forget).toHaveBeenCalledWith(result.pages);
+    });
+
+    it('should name the pages in their order, however they were read', async () => {
+      vi.mocked(recognizeDocument).mockImplementation((_, __, hooks) => {
+        const [first, last] = recognized().pages;
+        hooks.onPage(last);
+        hooks.onPage(first);
+        return new Promise((_, reject) => hooks.signal.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError'))));
+      });
+      await stop();
+      expect(byId('ocr-use-partial').textContent).toBe('Use the 2 Pages That Were Read');
+      byId('ocr-use-partial').click();
+      expect(byId('ocr-summary').textContent).toBe('Found 4 words on 2 pages.');
+      byId('download-searchable-pdf').click();
+      await tick();
+      expect(vi.mocked(applyTextLayer).mock.calls[0][1].pages.map(({ pageIndex }) => pageIndex)).toEqual([0, 2]);
+    });
+
+    it('should take the offer back when the work starts again, and when another file is chosen', async () => {
+      readOnePage();
+      await stop();
+      vi.mocked(recognizeDocument).mockResolvedValue(recognized());
+      await run();
+      expect(isShown('ocr-stopped')).toBe(false);
+      expect(byId('ocr-summary').textContent).toBe('Found 4 words on 2 pages.');
+
+      byId('ocr-again-btn').click();
+      readOnePage();
+      await run();
+      byId('ocr-cancel').click();
+      await tick();
+      expect(isShown('ocr-stopped')).toBe(true);
+      state.files = [new File(['%PDF-1.7 another'], 'Other.pdf', { type: 'application/pdf' })];
+      setupOcrTool();
+      expect(isShown('ocr-stopped')).toBe(false);
+    });
+
+    it('should remove what was read from the device when that is chosen', async () => {
+      readOnePage();
+      await stop();
+      byId('ocr-discard-partial').click();
+      const [pages] = vi.mocked(forget).mock.calls[0];
+      expect(pages.map(({ pageIndex }) => pageIndex)).toEqual([2]);
+      expect(isShown('ocr-stopped')).toBe(false);
+      expect(isShown('ocr-options')).toBe(true);
+    });
+
+    it('should offer nothing when no page was read', async () => {
+      vi.mocked(recognizeDocument).mockImplementation((_, __, hooks) =>
+        new Promise((_, reject) => hooks.signal.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError')))));
+      await stop();
+      expect(isShown('ocr-options')).toBe(true);
+      expect(isShown('ocr-stopped')).toBe(false);
+    });
+
+    it('should keep what was read for later when the PDF could not be made', async () => {
+      vi.mocked(applyTextLayer).mockRejectedValue(new Error('broken'));
+      await open();
+      change(language('eng'), true);
+      await run();
+      byId('download-searchable-pdf').click();
+      await tick();
+      expect(forget).not.toHaveBeenCalled();
+    });
+  });
+
   it('should stop when the tool is closed while it works', async () => {
     let hooks: RecognizeHooks;
     vi.mocked(recognizeDocument).mockImplementation((_, __, given) => {
@@ -248,8 +423,11 @@ describe('OCR tool', () => {
     await open();
     change(language('eng'), true);
     await run();
+    // Text without tables has no files for tables.
+    expect(Array.from(byId<HTMLSelectElement>('ocr-export-format').options, option => option.value)).toEqual(['txt', 'md', 'hocr', 'json']);
     byId<HTMLSelectElement>('ocr-export-format').value = 'md';
     byId('ocr-export-btn').click();
+    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalled());
 
     const [blob, name] = vi.mocked(downloadFile).mock.calls[0];
     expect(name).toBe('Report.md');
@@ -343,6 +521,33 @@ describe('OCR settings', () => {
     });
   });
 
+  it('should clean up scans unless that is switched off, and remember it', () => {
+    const controls = setup();
+    change(language('eng'), true);
+    expect(control('enhance').checked).toBe(true);
+    // Not said: each engine gets the pictures as it reads them best.
+    expect(controls.getSettings()).not.toHaveProperty('enhance');
+
+    change(control('enhance'), false);
+    expect(controls.getSettings()).toMatchObject({ enhance: 'off' });
+    const again = setup();
+    expect(control('enhance').checked).toBe(false);
+    expect(again.getSettings()).toMatchObject({ enhance: 'off' });
+    change(control('enhance'), true);
+    expect(again.getSettings()).not.toHaveProperty('enhance');
+    expect(setup().getSettings()).not.toHaveProperty('enhance');
+  });
+
+  it('should offer to clean up scans only for the engine that reads better with it', () => {
+    setup();
+    const row = () => control('enhance').closest('label');
+    expect(row().hidden).toBe(false);
+    change(control<HTMLSelectElement>('engine'), 'paddle');
+    expect(row().hidden).toBe(true);
+    change(control<HTMLSelectElement>('engine'), 'tesseract');
+    expect(row().hidden).toBe(false);
+  });
+
   it('should forget languages that this build does not have, and survive settings that are broken', () => {
     localStorage.setItem('bentopdf-ocr-settings', JSON.stringify({ languages: ['fra', 'xxx'], quality: 'best' }));
     expect(rememberedLanguages()).toEqual(['fra']);
@@ -369,6 +574,57 @@ describe('OCR settings', () => {
     expect(summary.textContent).toContain('1 page will be recognized.');
     change(control('range'), '9');
     expect(summary.textContent).toContain('With these settings, there is nothing to recognize.');
+  });
+
+  it('should say why the one page that was asked for would not be recognized', () => {
+    const controls = setup();
+    const summary = control<HTMLElement>('summary');
+    controls.showAnalysis([info(0, 'scanned'), info(1, 'mixed'), info(2, 'recognized', true), info(3, 'recognized'), info(4, 'text')]);
+
+    change(control('range'), ' 3 ');
+    expect(summary.textContent).toContain('Page 3 was recognized here before. To read it again, tick "Recognize pages again".');
+    change(control('redo'), true);
+    expect(summary.textContent).toContain('1 page will be recognized.');
+
+    change(control('range'), '4');
+    expect(summary.textContent).toContain('Page 4 has text that another program recognized. It cannot be replaced here.');
+    change(control('range'), '2');
+    expect(summary.textContent).toContain('Page 2 has text already. To read what is in its pictures, tick "Also read the pictures".');
+    change(control('range'), '5');
+    expect(summary.textContent).toContain('Page 5 has text already.');
+    change(control('includeMixed'), true);
+    expect(summary.textContent).toContain('1 page will be recognized.');
+
+    // More than one page, or none of the document: the settings as a whole are the reason.
+    change(control('includeMixed'), false);
+    change(control('range'), '4-5');
+    expect(summary.textContent).toContain('With these settings, there is nothing to recognize.');
+    change(control('range'), '9');
+    expect(summary.textContent).toContain('With these settings, there is nothing to recognize.');
+  });
+
+  it('should offer the page that someone looks at as the only page, where there is one', () => {
+    const controls = setup();
+    const only = control<HTMLButtonElement>('thisPage');
+    // The OCR tool shows no pages.
+    expect(only.hidden).toBe(true);
+
+    controls.showAnalysis([info(0, 'scanned'), info(1, 'scanned')]);
+    controls.showPage(1);
+    expect(only.hidden).toBe(false);
+    expect(only.textContent).toBe('Only the page that is shown (2)');
+    const changed = vi.fn();
+    controls.onChange(changed);
+    only.click();
+    expect(control('range').value).toBe('2');
+    expect(control<HTMLElement>('summary').textContent).toContain('1 page will be recognized.');
+    expect(changed).toHaveBeenCalled();
+
+    controls.setRange('');
+    expect(control('range').value).toBe('');
+    expect(control<HTMLElement>('summary').textContent).toContain('2 pages will be recognized.');
+    controls.showPage(null);
+    expect(only.hidden).toBe(true);
   });
 
   it('should only offer what would do something in this document', () => {
@@ -408,18 +664,145 @@ describe('OCR settings', () => {
     expect(note.textContent).toBe('');
 
     change(control<HTMLSelectElement>('engine'), 'paddle');
-    expect(note.textContent).toBe('Uses the model "Russian, Ukrainian and Belarusian". It is downloaded once, 25 to 35 MB.');
+    expect(note.textContent).toContain('Uses the model "Russian, Ukrainian and Belarusian".');
     expect(controls.getSettings().engine).toBe('paddle');
 
     change(language('kor'), true);
-    expect(note.textContent).toContain('cannot read Korean and Russian together');
+    expect(note.textContent).toContain('Uses the models "Russian, Ukrainian and Belarusian" and "Korean": each line is read with the one for its writing system.');
+    change(language('ara'), true);
+    expect(note.textContent).toContain('cannot read Arabic, Korean and Russian together');
     change(language('rus'), false);
     change(language('kor'), false);
+    change(language('ara'), false);
     change(language('heb'), true);
     expect(note.textContent).toContain('cannot read Hebrew');
     change(language('heb'), false);
     change(language('ara'), true);
-    expect(note.textContent).toContain('leaves out the digits');
+    expect(note.textContent).toContain('numbers inside a line of Arabic text');
+  });
+
+  it('should tell what the AI engine downloads first, once it is known what is on the device', async () => {
+    setup();
+    const note = control<HTMLElement>('engineNote');
+    change(language('rus'), true);
+    change(control<HTMLSelectElement>('engine'), 'paddle');
+    // The test environment keeps nothing on the device.
+    await vi.waitFor(() => expect(note.textContent).toBe('Uses the model "Russian, Ukrainian and Belarusian". It is downloaded once, about 20 MB.'));
+
+    const paddle = { engine: 'paddle' as const };
+    expect(describeEngine({ ...paddle, languages: ['rus'] }, ['eslav'])).toBe('Uses the model "Russian, Ukrainian and Belarusian". It is on this device.');
+    expect(describeEngine({ ...paddle, languages: ['rus'] }, ['latin'])).toContain('It is downloaded once, about 8 MB.');
+    expect(describeEngine({ ...paddle, languages: ['rus', 'deu'] }, [])).toContain('They are downloaded once, about 28 MB.');
+    expect(describeEngine({ ...paddle, languages: ['rus', 'deu'] }, ['latin'])).toContain('"Russian, Ukrainian and Belarusian" is downloaded once, about 8 MB.');
+    expect(describeEngine({ ...paddle, languages: ['rus', 'deu'] }, ['latin', 'eslav'])).toContain('They are on this device.');
+    // The caution of a model is told with either of the two.
+    expect(describeEngine({ ...paddle, languages: ['ara', 'deu'] }, ['latin', 'arabic'])).toContain('numbers inside a line of Arabic text');
+    expect(describeEngine({ engine: 'tesseract', languages: ['rus'] }, [])).toBe('');
+  });
+
+  describe('with the languages that the pages look like', () => {
+    const LATIN = ['eng', 'deu', 'fra', 'ind'];
+    const german: Suggestion = { scripts: [{ name: 'Latin alphabet', languages: LATIN, language: 'deu' }] };
+    const two: Suggestion = {
+      scripts: [{ name: 'Latin alphabet', languages: LATIN, language: 'deu' }, { name: 'Cyrillic alphabet', languages: ['rus', 'ukr'], language: 'rus' }],
+    };
+    const chinese: Suggestion = { scripts: [{ name: 'Chinese script', languages: ['chi_sim', 'chi_tra'], language: null }] };
+    const someLatin: Suggestion = { scripts: [{ name: 'Latin alphabet', languages: LATIN, language: null }] };
+
+    it('should offer the languages that were found and are not selected', () => {
+      expect(describeSuggestion(german, [])).toEqual({ text: 'The text looks like German.', use: ['deu'] });
+      expect(describeSuggestion(german, ['eng'])).toEqual({ text: 'The text looks like German.', use: ['deu'] });
+      expect(describeSuggestion(two, ['deu', 'eng'])).toEqual({ text: 'The text looks like German and Russian.', use: ['deu', 'rus'] });
+      // Selected already, also among others that someone chose for pages that were not looked at.
+      expect(describeSuggestion(german, ['deu'])).toBeNull();
+      expect(describeSuggestion(german, ['eng', 'deu'])).toBeNull();
+      expect(describeSuggestion(null, ['eng'])).toBeNull();
+    });
+
+    it('should tell of a writing system that none of the selected languages is written in', () => {
+      expect(describeSuggestion(chinese, ['eng'])).toEqual({
+        text: 'The text looks like it is in the Chinese script, which none of the selected languages is written in. Its languages here: Chinese - Simplified and Chinese - Traditional.',
+        use: [],
+      });
+      expect(describeSuggestion(chinese, []).text).toBe('The text looks like it is in the Chinese script. Its languages here: Chinese - Simplified and Chinese - Traditional.');
+      expect(describeSuggestion(chinese, ['chi_tra'])).toBeNull();
+      // Too many languages to name, and one of them may well be the selected one.
+      expect(describeSuggestion(someLatin, ['rus']).text).toBe('The text looks like it is in the Latin alphabet, which none of the selected languages is written in.');
+      expect(describeSuggestion(someLatin, ['eng'])).toBeNull();
+    });
+
+    it('should select the languages only when someone asks for it', async () => {
+      const controls = setup();
+      const box = control<HTMLElement>('suggestion');
+      change(language('eng'), true);
+      expect(box.hidden).toBe(true);
+
+      const look = vi.fn(async () => two);
+      controls.suggest(look);
+      expect(look).toHaveBeenCalledWith(expect.any(AbortSignal), ['eng']);
+      await vi.waitFor(() => expect(box.hidden).toBe(false));
+      expect(control<HTMLElement>('suggestionText').textContent).toBe('The text looks like German and Russian.');
+      expect(control<HTMLElement>('useSuggestion').textContent).toBe('Use German and Russian');
+      // Nothing was changed by itself.
+      expect(controls.getSettings().languages).toEqual(['eng']);
+
+      const changed = vi.fn();
+      controls.onChange(changed);
+      control<HTMLElement>('useSuggestion').click();
+      expect(controls.getSettings().languages).toEqual(['deu', 'rus']);
+      expect(changed).toHaveBeenCalled();
+      expect(box.hidden).toBe(true);
+      // Offered again when someone goes back to other languages.
+      change(language('rus'), false);
+      expect(box.hidden).toBe(false);
+    });
+
+    it('should show a writing system without a button, and nothing when the pages do not tell', async () => {
+      const controls = setup();
+      change(language('eng'), true);
+      controls.suggest(async () => chinese);
+      await vi.waitFor(() => expect(control<HTMLElement>('suggestion').hidden).toBe(false));
+      expect(control<HTMLElement>('useSuggestion').hidden).toBe(true);
+      expect(control<HTMLElement>('suggestionText').textContent).toContain('Chinese script');
+
+      controls.suggest(async () => null);
+      await tick();
+      expect(control<HTMLElement>('suggestion').hidden).toBe(true);
+    });
+
+    it('should stop a look that is going on, and not show what it finds afterwards', async () => {
+      const controls = setup();
+      let finish: (found: Suggestion) => void;
+      let stopped: AbortSignal;
+      controls.suggest((signal) => {
+        stopped = signal;
+        return new Promise((resolve) => { finish = resolve; });
+      });
+      controls.suggest(null);
+      expect(stopped.aborted).toBe(true);
+      finish(german);
+      await tick();
+      expect(control<HTMLElement>('suggestion').hidden).toBe(true);
+    });
+
+    it('should suggest nothing when the look fails', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const controls = setup();
+      controls.suggest(async () => {
+        throw new Error('no engine');
+      });
+      await tick();
+      expect(control<HTMLElement>('suggestion').hidden).toBe(true);
+      expect(warn).toHaveBeenCalled();
+      // Being stopped is no failure.
+      warn.mockClear();
+      controls.suggest(async () => {
+        throw new DOMException('The work was stopped.', 'AbortError');
+      });
+      await tick();
+      expect(warn).not.toHaveBeenCalled();
+      warn.mockRestore();
+    });
   });
 
   it('should not offer the AI engine in a build without its models', async () => {

@@ -33,3 +33,14 @@ public/tessdata/
 public/ocr-ai/
 public/ort/
 
+
+# Browser tests, see playwright.config.ts
+e2e/.results/
+playwright-report/
+test-results/
+
+# Accuracy benchmark: downloaded scans and written reports, see bench/run.mjs
+bench/data/
+bench/reports/
+public/pdf-fonts/
+public/pdf-stamps/

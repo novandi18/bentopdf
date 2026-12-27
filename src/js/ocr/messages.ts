@@ -23,18 +23,30 @@ export function describeProgress(progress: Progress): { text: string; fraction: 
         return { text: `Downloading ${name}...`, fraction: 0 };
     }
     if (progress.stage === 'start') return { text: 'Starting the engine...', fraction: 0 };
-    const { done, total, secondsLeft } = progress;
+    const { done, total, secondsLeft, resumed } = progress;
     const time = secondsLeft === null || done === total ? '' : `, ${describeTime(secondsLeft)}`;
-    return { text: `Recognized ${done} of ${total} ${total === 1 ? 'page' : 'pages'}${time}`, fraction: total ? done / total : 1 };
+    // Pages of work that was stopped, or that ended with the tab: see checkpoint.ts.
+    const before = resumed ? ` (${resumed} read before)` : '';
+    return { text: `Recognized ${done} of ${total} ${total === 1 ? 'page' : 'pages'}${before}${time}`, fraction: total ? done / total : 1 };
 }
 
-const listed = (names: string[]) => names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+/** What is told when someone stopped the work after pages were read. */
+export function describeStopped(read: number, total: number) {
+    return `Stopped after ${read} of ${total} pages. What was read is kept on this device: start again to go on from there.`;
+}
+
+/** What is told of the pages that were to be read, and were not, when the work was stopped. */
+export function describeLeft(left: number) {
+    return left === 1 ? '1 page was not read.' : `${left} pages were not read.`;
+}
+
+export const listed = (names: string[]) => names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
 
 /** Why the AI engine cannot be used with the chosen languages. */
 export function describeModelLanguages({ reason, languages }: ModelLanguageError) {
     const names = listed(languages.map(languageName));
     return reason === 'mixed'
-        ? `The AI engine reads one writing system at a time, so it cannot read ${names} together. Choose fewer languages, or the Standard engine.`
+        ? `The AI engine reads two writing systems in a document at most, so it cannot read ${names} together. Choose fewer languages, or the Standard engine.`
         : `The AI engine cannot read ${names}. Choose the Standard engine for ${languages.length > 1 ? 'these languages' : 'this language'}.`;
 }
 

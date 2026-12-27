@@ -126,12 +126,32 @@ describe('PDF Editor, for the code that works on its PDF', () => {
   const scrollToPage = vi.fn();
   let onLayoutReady: (event: { documentId: string }) => void;
   let onCaptureArea: (event: { blob: Blob }) => void;
-  let viewer: HTMLElement & { registry?: Promise<unknown> };
+  let viewer: HTMLElement & { registry?: Promise<unknown>; registerIcon?: ReturnType<typeof vi.fn> };
+  let onPageChange: (event: { pageNumber: number }) => void;
+  const stopPages = vi.fn();
+  /** The toolbar of the editor, as far as this code looks at it. */
+  const toolbar = () => ({
+    id: 'main-toolbar',
+    position: { placement: 'top' },
+    items: [
+      { type: 'group', id: 'left-group', items: [{ type: 'command-button', id: 'sidebar-button', commandId: 'panel:toggle-sidebar' }] },
+      { type: 'spacer', id: 'spacer-2' },
+      { type: 'group', id: 'right-group', gap: 2, items: [{ type: 'command-button', id: 'search-button', commandId: 'panel:toggle-search' }] },
+    ],
+  });
+  let schema: { toolbars: Record<string, { id: string; items: unknown[]; position?: unknown }> };
   const plugins = {
+    commands: { registerCommand: vi.fn((_: { id: string; label: string; icon: string; action: () => void }) => {}) },
+    ui: {
+      getSchema: vi.fn(() => schema),
+      mergeSchema: vi.fn((partial: typeof schema) => {
+        schema = { ...schema, toolbars: { ...schema.toolbars, ...partial.toolbars } };
+      }),
+    },
     export: { saveAsCopy: vi.fn(() => task(new Uint8Array([1, 2, 3]).buffer)) },
     'document-manager': {
       getActiveDocumentId: vi.fn(() => 'old'),
-      openDocumentBuffer: vi.fn((_: { buffer: ArrayBuffer; name: string; autoActivate: boolean }) => task({ documentId: 'new', task: task(undefined) })),
+      openDocumentBuffer: vi.fn((_: { buffer: ArrayBuffer; name: string; autoActivate: boolean; password?: string }) => task({ documentId: 'new', task: task(undefined) })),
       closeDocument: vi.fn((_: string) => task(undefined)),
     },
     scroll: {
@@ -141,6 +161,10 @@ describe('PDF Editor, for the code that works on its PDF', () => {
         return stopWaiting;
       }),
       forDocument: vi.fn((_: string) => ({ scrollToPage })),
+      onPageChange: vi.fn((listener: typeof onPageChange) => {
+        onPageChange = listener;
+        return stopPages;
+      }),
     },
     capture: {
       enableMarqueeCapture: vi.fn(),
@@ -172,6 +196,8 @@ describe('PDF Editor, for the code that works on its PDF', () => {
     `;
     viewer = document.createElement('div');
     viewer.attachShadow({ mode: 'open' });
+    viewer.registerIcon = vi.fn();
+    schema = { toolbars: { 'main-toolbar': toolbar(), 'annotation-toolbar': { id: 'annotation-toolbar', items: [] } } };
     viewer.registry = Promise.resolve({ getPlugin: (id: keyof typeof plugins) => ({ provides: () => plugins[id] }) });
     init.mockImplementation(({ target }: { target: HTMLElement }) => {
       target.append(viewer);
@@ -214,6 +240,7 @@ describe('PDF Editor, for the code that works on its PDF', () => {
 
     const [opened] = plugins['document-manager'].openDocumentBuffer.mock.calls[0];
     expect(opened).toMatchObject({ name: 'report.pdf', autoActivate: true });
+    expect(opened.password).toBeUndefined();
     expect(new Uint8Array(opened.buffer)).toEqual(new Uint8Array([4, 5, 6]));
     expect(plugins['document-manager'].closeDocument).toHaveBeenCalledWith('old');
 
@@ -225,6 +252,16 @@ describe('PDF Editor, for the code that works on its PDF', () => {
     expect(plugins.scroll.forDocument).toHaveBeenCalledWith('new');
     expect(scrollToPage).toHaveBeenCalledWith({ pageNumber: 5, behavior: 'instant' });
     expect(stopWaiting).toHaveBeenCalledTimes(1);
+  });
+
+  it('should open a protected PDF with its password, so that the editor does not ask for it', async () => {
+    const session = await openSession();
+    await session.replaceDocument(new Uint8Array([4, 5, 6]), 2, 'open sesame');
+
+    const [opened] = plugins['document-manager'].openDocumentBuffer.mock.calls[0];
+    expect(opened).toMatchObject({ name: 'report.pdf', password: 'open sesame' });
+    onLayoutReady({ documentId: 'new' });
+    expect(scrollToPage).toHaveBeenCalledWith({ pageNumber: 3, behavior: 'instant' });
   });
 
   it('should open the editor anew when the PDF cannot be replaced in it', async () => {
@@ -239,6 +276,112 @@ describe('PDF Editor, for the code that works on its PDF', () => {
     expect(reopened).toMatchObject({ name: 'report.pdf', type: 'application/pdf', size: 3 });
     // The editor that was open is closed.
     expect(session.signal.aborted).toBe(true);
+  });
+
+  describe('with buttons of this app in its toolbar', () => {
+    const BUTTONS = [
+      { id: 'recognize-text', label: 'Recognize Text', icon: 'M7 8h8', onClick: vi.fn() },
+      { id: 'edit-text', label: 'Edit Text', icon: 'M9 6v12', onClick: vi.fn() },
+    ];
+    const rightGroup = () => (schema.toolbars['main-toolbar'].items.at(-1) as { items: { id: string }[] }).items;
+
+    it('should put them before the search button, and leave the rest of the toolbar as it is', async () => {
+      const session = await openSession();
+      await session.addButtons(BUTTONS);
+
+      expect(rightGroup()).toEqual([
+        { type: 'command-button', id: 'bentopdf-recognize-text', commandId: 'bentopdf:recognize-text', variant: 'icon' },
+        { type: 'command-button', id: 'bentopdf-edit-text', commandId: 'bentopdf:edit-text', variant: 'icon' },
+        { type: 'divider', id: 'bentopdf-divider', orientation: 'vertical' },
+        { type: 'command-button', id: 'search-button', commandId: 'panel:toggle-search' },
+      ]);
+      const changed = schema.toolbars['main-toolbar'];
+      expect(changed.items.slice(0, 2)).toEqual(toolbar().items.slice(0, 2));
+      expect(changed.items[2]).toMatchObject({ type: 'group', id: 'right-group', gap: 2 });
+      expect(changed.position).toEqual({ placement: 'top' });
+      expect(schema.toolbars['annotation-toolbar']).toEqual({ id: 'annotation-toolbar', items: [] });
+    });
+
+    it('should give each a picture, a name, and what it does', async () => {
+      const session = await openSession();
+      await session.addButtons(BUTTONS);
+
+      expect(viewer.registerIcon).toHaveBeenCalledWith('bentopdf-recognize-text', { path: 'M7 8h8' });
+      expect(viewer.registerIcon).toHaveBeenCalledWith('bentopdf-edit-text', { path: 'M9 6v12' });
+      const [command] = plugins.commands.registerCommand.mock.calls[1];
+      expect(command).toMatchObject({ id: 'bentopdf:edit-text', label: 'Edit Text', icon: 'bentopdf-edit-text' });
+      command.action();
+      expect(BUTTONS[1].onClick).toHaveBeenCalledTimes(1);
+      expect(BUTTONS[0].onClick).not.toHaveBeenCalled();
+    });
+
+    it('should not add a button a second time', async () => {
+      const session = await openSession();
+      await session.addButtons(BUTTONS);
+      await session.addButtons(BUTTONS);
+      expect(rightGroup()).toHaveLength(4);
+      expect(plugins.commands.registerCommand).toHaveBeenCalledTimes(2);
+      expect(plugins.ui.mergeSchema).toHaveBeenCalledTimes(1);
+
+      // A button that comes later joins the others, with the one line between them and the search button.
+      await session.addButtons([{ id: 'read-area', label: 'Read an Area', icon: 'M3 12h18', onClick: vi.fn() }]);
+      expect(rightGroup().map(item => item.id)).toEqual([
+        'bentopdf-read-area', 'bentopdf-recognize-text', 'bentopdf-edit-text', 'bentopdf-divider', 'search-button',
+      ]);
+    });
+
+    it('should let a button of an editor that was closed do nothing', async () => {
+      const session = await openSession();
+      await session.addButtons(BUTTONS);
+      const [command] = plugins.commands.registerCommand.mock.calls[0];
+      byId('back-to-grid').click();
+      command.action();
+      expect(BUTTONS[0].onClick).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['has no such toolbar', () => ({ toolbars: {} })],
+      ['has no group for them', () => ({ toolbars: { 'main-toolbar': { id: 'main-toolbar', items: [{ type: 'spacer', id: 'spacer-2' }] } } })],
+      ['is built in another way', () => ({ toolbars: { 'main-toolbar': { id: 'main-toolbar', items: [{ type: 'command-button', id: 'right-group' }] } } })],
+    ])('should say so when the editor %s, and change nothing', async (_, other) => {
+      const session = await openSession();
+      schema = other();
+      await expect(session.addButtons(BUTTONS)).rejects.toThrow('no place for buttons');
+      expect(plugins.commands.registerCommand).not.toHaveBeenCalled();
+      expect(plugins.ui.mergeSchema).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('for the page that is shown', () => {
+    it('should tell whenever it is another one, counted from 0', async () => {
+      const session = await openSession();
+      const listener = vi.fn();
+      session.onPage(listener);
+      await vi.waitFor(() => expect(plugins.scroll.onPageChange).toHaveBeenCalledTimes(1));
+
+      onPageChange({ pageNumber: 4 });
+      expect(listener).toHaveBeenLastCalledWith(3);
+    });
+
+    it('should stop telling when asked to, and when the editor is closed', async () => {
+      const session = await openSession();
+      const end = session.onPage(vi.fn());
+      await vi.waitFor(() => expect(plugins.scroll.onPageChange).toHaveBeenCalledTimes(1));
+      end();
+      expect(stopPages).toHaveBeenCalledTimes(1);
+
+      session.onPage(vi.fn());
+      await vi.waitFor(() => expect(plugins.scroll.onPageChange).toHaveBeenCalledTimes(2));
+      byId('back-to-grid').click();
+      expect(stopPages).toHaveBeenCalledTimes(2);
+    });
+
+    it('should not start to listen when it was ended at once', async () => {
+      const session = await openSession();
+      session.onPage(vi.fn())();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(plugins.scroll.onPageChange).not.toHaveBeenCalled();
+    });
   });
 
   it('should let the user draw a box on a page, and give a picture of what is in it', async () => {

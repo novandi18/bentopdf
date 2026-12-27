@@ -1,0 +1,78 @@
+{
+    "latin": {
+        "package": "@embedpdf/fonts-latin",
+        "charsets": [204, 161, 163],
+        "files": [
+            ["fonts/NotoSans-Regular.ttf", 400, false],
+            ["fonts/NotoSans-Italic.ttf", 400, true],
+            ["fonts/NotoSans-Bold.ttf", 700, false],
+            ["fonts/NotoSans-BoldItalic.ttf", 700, true]
+        ]
+    },
+    "serif": {
+        "package": "@expo-google-fonts/noto-serif",
+        "charsets": [],
+        "files": [
+            ["400Regular/NotoSerif_400Regular.ttf", 400, false],
+            ["400Regular_Italic/NotoSerif_400Regular_Italic.ttf", 400, true],
+            ["700Bold/NotoSerif_700Bold.ttf", 700, false],
+            ["700Bold_Italic/NotoSerif_700Bold_Italic.ttf", 700, true]
+        ]
+    },
+    "mono": {
+        "package": "@expo-google-fonts/noto-sans-mono",
+        "charsets": [],
+        "files": [
+            ["400Regular/NotoSansMono_400Regular.ttf", 400, false],
+            ["700Bold/NotoSansMono_700Bold.ttf", 700, false]
+        ]
+    },
+    "arabic": {
+        "package": "@embedpdf/fonts-arabic",
+        "charsets": [178],
+        "files": [
+            ["fonts/NotoNaskhArabic-Regular.ttf", 400, false],
+            ["fonts/NotoNaskhArabic-Bold.ttf", 700, false]
+        ]
+    },
+    "hebrew": {
+        "package": "@embedpdf/fonts-hebrew",
+        "charsets": [177],
+        "files": [
+            ["fonts/NotoSansHebrew-Regular.ttf", 400, false],
+            ["fonts/NotoSansHebrew-Bold.ttf", 700, false]
+        ]
+    },
+    "jp": {
+        "package": "@embedpdf/fonts-jp",
+        "charsets": [128],
+        "files": [
+            ["fonts/NotoSansJP-Regular.otf", 400, false],
+            ["fonts/NotoSansJP-Bold.otf", 700, false]
+        ]
+    },
+    "kr": {
+        "package": "@embedpdf/fonts-kr",
+        "charsets": [129],
+        "files": [
+            ["fonts/NotoSansKR-Regular.otf", 400, false],
+            ["fonts/NotoSansKR-Bold.otf", 700, false]
+        ]
+    },
+    "sc": {
+        "package": "@embedpdf/fonts-sc",
+        "charsets": [134],
+        "files": [
+            ["fonts/NotoSansHans-Regular.otf", 400, false],
+            ["fonts/NotoSansHans-Bold.otf", 700, false]
+        ]
+    },
+    "tc": {
+        "package": "@embedpdf/fonts-tc",
+        "charsets": [136],
+        "files": [
+            ["fonts/NotoSansHant-Regular.otf", 400, false],
+            ["fonts/NotoSansHant-Bold.otf", 700, false]
+        ]
+    }
+}

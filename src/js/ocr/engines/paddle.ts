@@ -1,8 +1,8 @@
-import { ENGINE_URL, getStoredModelPacks, loadModelPack, RUNTIME_URL } from '../../utils/ocr-models.js';
+import { ENGINE_URL, getStoredModelPacks, loadModelPacks, RUNTIME_URL } from '../../utils/ocr-models.js';
 import { isRightToLeft } from '../text.js';
 import type { EngineOptions, OcrEngine, OcrLine, OcrWord, Point } from '../types.js';
-import { choosePack, DETECTION_MODEL, MODEL_DOWNLOAD } from './paddle-models.js';
-import type { RecognizedLine, WorkerReply, WorkerRequest } from './paddle-worker.js';
+import { choosePacks, DETECTION_MODEL, MODEL_DOWNLOAD } from './paddle-models.js';
+import type { Pixels, RecognizedLine, WorkerReply, WorkerRequest } from './paddle-worker.js';
 import { createOrientationDetector } from './tesseract.js';
 
 /**
@@ -39,29 +39,91 @@ const between = (from: Point, to: Point, part: number): Point => ({ x: from.x + 
 const distance = (from: Point, to: Point) => Math.hypot(to.x - from.x, to.y - from.y);
 /** Chinese, Japanese and Korean characters are about twice as wide as letters. */
 const width = (text: string) => Array.from(text).reduce((sum, character) => sum + (WIDE_CHARACTER.test(character) ? 2 : 1), 0);
-const reverse = (text: string) => Array.from(text).reverse().join('');
 
 /**
  * The engine gives the characters of a line from its left end to its right end, also
- * when the line is in a writing system that is read from right to left. This is the
- * text in the order in which it is read.
+ * when the line is in a writing system that is read from right to left. This gives
+ * the order in which they are read: for each character that is read, its place in
+ * the line as the engine gave it.
  *
  * Inside such text, Latin words and the digits of a number still go from left to
  * right. Several numbers after each other do not: the first one is the rightmost.
  */
+function readingOrder(characters: string[]) {
+    const order = characters.map((_, index) => index);
+    if (!isRightToLeft(characters.join(''))) return order;
+    order.reverse();
+    const turn = (from: number, count: number) => order.splice(from, count, ...order.slice(from, from + count).reverse());
+    // The patterns give places in the text, where a character can take two places.
+    const reversed = characters.slice().reverse();
+    const places = new Map<number, number>();
+    let place = 0;
+    reversed.forEach((character, index) => {
+        places.set(place, index);
+        place += character.length;
+    });
+    // What the patterns find are letters, digits and signs that all take one place.
+    for (const run of reversed.join('').matchAll(LEFT_TO_RIGHT_RUN)) {
+        const from = places.get(run.index);
+        if (/[a-zA-Z]/.test(run[0])) turn(from, run[0].length);
+        else for (const number of run[0].matchAll(NUMBER)) turn(from + number.index, number[0].length);
+    }
+    return order;
+}
+
+/** The text of a line of the engine in the order in which it is read. */
 export function toReadingOrder(text: string) {
-    if (!isRightToLeft(text)) return text;
-    return reverse(text).replace(LEFT_TO_RIGHT_RUN, run => (/[a-zA-Z]/.test(run) ? reverse(run) : run.replace(NUMBER, reverse)));
+    const characters = Array.from(text);
+    return readingOrder(characters).map(place => characters[place]).join('');
+}
+
+/** The one that is there most often. */
+function mostOften(values: number[]) {
+    const counts = new Map<number, number>();
+    values.forEach(value => counts.set(value, (counts.get(value) ?? 0) + 1));
+    return [...counts].reduce((best, entry) => (entry[1] > best[1] ? entry : best))[0];
 }
 
 /** A line as the rest of the app uses it: its words with their places, and where the letters stand. */
-export function toLine({ poly, text, score }: RecognizedLine, paragraph: number): OcrLine | null {
-    const read = toReadingOrder(text.trim());
-    const texts = read.split(/\s+/).filter(Boolean);
+export function toLine({ poly, text, score, words: places }: RecognizedLine, paragraph: number): OcrLine | null {
+    const characters = Array.from(text.trim());
+    // The words as they are read, each with the word of the engine that it was: from
+    // the left, the how manyth one. In text from right to left these differ.
+    const texts: string[] = [];
+    const sources: number[] = [];
+    {
+        const wordOf: number[] = [];
+        let count = 0;
+        characters.forEach((character, index) => {
+            const isSpace = /\s/.test(character);
+            if (isSpace && index > 0 && wordOf[index - 1] >= 0) count++;
+            wordOf.push(isSpace ? -1 : count);
+        });
+        let word = '';
+        let from: number[] = [];
+        const close = () => {
+            if (!word) return;
+            texts.push(word);
+            sources.push(mostOften(from));
+            word = '';
+            from = [];
+        };
+        for (const place of readingOrder(characters)) {
+            if (wordOf[place] < 0) {
+                close();
+            } else {
+                word += characters[place];
+                from.push(wordOf[place]);
+            }
+        }
+        close();
+    }
     if (!texts.length || poly.length !== 4) return null;
+    const read = texts.join(' ');
 
     const [topLeft, topRight, bottomRight, bottomLeft] = poly.map(toPoint);
-    const isDownwards = distance(topLeft, bottomLeft) > TALL * distance(topLeft, topRight) && Array.from(read).length > 1;
+    const isTall = distance(topLeft, bottomLeft) >= TALL * distance(topLeft, topRight);
+    const isDownwards = isTall && Array.from(read).length > 1;
     // The side from which the letters rise, from the first letter to the last, and
     // the side opposite of it.
     const [start, end, farStart, farEnd] = isDownwards
@@ -78,18 +140,25 @@ export function toLine({ poly, text, score }: RecognizedLine, paragraph: number)
     const widths = texts.map(width);
     const total = widths.reduce((sum, value) => sum + value, 0) + SPACE_WIDTH * (texts.length - 1);
     const isReversed = isRightToLeft(read);
+    // The places are those of the words that the engine gave. A single tall character
+    // was read lying on its side, so its place is along the other side of the box.
+    const given = text.trim().split(/\s+/);
+    const isPlaced = places?.length === given.length && places.every((place, index) => place.text === given[index] && place.to > place.from)
+        && isTall === isDownwards;
     let used = 0;
     const words: OcrWord[] = texts.map((word, index) => {
         const from = margin + (used / total) * (1 - 2 * margin);
         used += widths[index];
         const to = margin + (used / total) * (1 - 2 * margin);
         used += SPACE_WIDTH;
-        // In text that is read from right to left, the first word is the rightmost.
-        const [first, last] = isReversed ? [1 - to, 1 - from] : [from, to];
+        const place = isPlaced ? places[sources[index]] : null;
+        // Without the places, the words are spread over the line by their lengths. In
+        // text that is read from right to left, the first word is then the rightmost.
+        const [first, last] = place ? [place.from, place.to] : isReversed ? [1 - to, 1 - from] : [from, to];
         const corners = [at(first, 0), at(last, 0), at(first, 1), at(last, 1)];
         return {
             text: word,
-            confidence: Math.round(Math.max(0, Math.min(1, score)) * 100),
+            confidence: place ? place.confidence : Math.round(Math.max(0, Math.min(1, score)) * 100),
             box: {
                 x0: Math.min(...corners.map(({ x }) => x)),
                 y0: Math.min(...corners.map(({ y }) => y)),
@@ -136,13 +205,26 @@ export function toLines(recognized: RecognizedLine[]): OcrLine[] {
 }
 
 /**
- * Starts PP-OCRv5 with the model for the languages. Downloads the model when it is not
- * on the device yet.
+ * The picture in the form in which the engine can take it. It reads a bitmap with a
+ * canvas of its own, which workers do not have in every browser.
  */
-export async function createPaddleEngine({ languages, onDownload }: EngineOptions): Promise<OcrEngine> {
-    const pack = choosePack(languages);
-    if (!(await getStoredModelPacks()).includes(pack.id)) onDownload?.(MODEL_DOWNLOAD);
-    const files = await loadModelPack(pack);
+async function toPicture(image: HTMLCanvasElement): Promise<ImageBitmap | Pixels> {
+    if (typeof OffscreenCanvas !== 'undefined') return createImageBitmap(image);
+    const { width, height } = image;
+    const { data } = image.getContext('2d').getImageData(0, 0, width, height);
+    return { width, height, data: data.buffer as ArrayBuffer };
+}
+
+/**
+ * Starts PP-OCRv5 with the model for the languages, or with two models when the
+ * languages are in two writing systems. Downloads the models that are not on the
+ * device yet.
+ */
+export async function createPaddleEngine({ languages, onDownload, tuning = {} }: EngineOptions): Promise<OcrEngine> {
+    const packs = choosePacks(languages);
+    const stored = await getStoredModelPacks();
+    if (packs.some(({ id }) => !stored.includes(id))) onDownload?.(MODEL_DOWNLOAD);
+    const files = await loadModelPacks(packs);
 
     const worker = new Worker(ENGINE_URL, { type: 'module' });
     const calls = new Map<number, { resolve: (reply: WorkerReply) => void; reject: (error: Error) => void }>();
@@ -180,11 +262,17 @@ export async function createPaddleEngine({ languages, onDownload }: EngineOption
         await call({
             type: 'start',
             detection: { name: DETECTION_MODEL, data: files.detection },
-            recognition: { name: pack.model, data: files.recognition },
+            recognitions: packs.map((pack, index) => ({
+                name: pack.model,
+                data: files.recognitions[index],
+                scripts: pack.scripts,
+                alike: pack.alike ?? '',
+                numbers: Boolean(pack.skipsNumbers) && tuning.numbers !== false,
+            })),
             runtime: files.runtime,
             runtimeUrl: new URL(RUNTIME_URL, location.href).href,
             detectionSize: DETECTION_SIZE,
-        }, [files.detection, files.recognition, files.runtime]);
+        }, [files.detection, ...files.recognitions, files.runtime]);
     } catch (e) {
         await dispose();
         throw e;
@@ -194,9 +282,10 @@ export async function createPaddleEngine({ languages, onDownload }: EngineOption
         id: 'paddle',
         concurrency: 1,
         async recognize(image) {
-            const bitmap = await createImageBitmap(image);
-            const { lines } = await call<Extract<WorkerReply, { lines: RecognizedLine[] }>>({ type: 'recognize', image: bitmap }, [bitmap]);
-            return { lines: toLines(lines) };
+            const picture = await toPicture(image);
+            const { lines } = await call<Extract<WorkerReply, { lines: RecognizedLine[] }>>(
+                { type: 'recognize', image: picture }, ['data' in picture ? picture.data : picture]);
+            return { lines: toLines(tuning.wordPlaces === false ? lines.map(({ poly, text, score }) => ({ poly, text, score })) : lines) };
         },
         detectOrientation: image => orientation.detect(image),
         dispose,

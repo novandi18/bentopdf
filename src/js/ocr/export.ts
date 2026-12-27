@@ -1,5 +1,7 @@
-import { joinWords, lineHeight, lineText, pageText, paragraphs, readableWords } from './text.js';
+import { isTable, joinLines, lineHeight, lineText, pageParts, pageText, paragraphs, readableWords } from './text.js';
 import type { Box, OcrLine, OcrPage, OcrResult } from './types.js';
+
+export { joinLines };
 
 export type ExportFormat = 'txt' | 'md' | 'hocr' | 'json';
 
@@ -24,27 +26,26 @@ const BULLET = /^[•·‣▪◦●○■□–—-]\s+/;
 // Only what would change how the text is shown. Escaping more makes the file hard to read.
 const escapeMarkdown = (text: string) => text.replace(/[\\`*_<[]/g, '\\$&').replace(/^(#{1,6}|>|\+)(?=\s)/, '\\$1');
 
-/**
- * The lines of a paragraph as one line of running text. A word that was divided at
- * the end of a line is put together again.
- */
-export function joinLines(lines: string[]) {
-    return lines.reduce((text, line) => {
-        if (!text) return line;
-        if (/\p{L}-$/u.test(text) && /^\p{Ll}/u.test(line)) return text.slice(0, -1) + line;
-        return joinWords([text, line]);
-    }, '');
-}
-
 function median(values: number[]) {
     const sorted = values.slice().sort((a, b) => a - b);
     return sorted[Math.floor(sorted.length / 2)] ?? 0;
 }
 
-/** Running text with headings and lists, for notes and for other programs to work on. */
+/** In a cell of a table, a bar would start the next cell, and a line break would end the row. */
+const escapeCell = (text: string) => escapeMarkdown(text).replace(/\|/g, '\\|').replace(/\s*[\r\n]+\s*/g, ' ');
+
+/** A table in Markdown. Its first row is taken for the one with the headings: Markdown has no table without one. */
+function markdownTable(rows: string[][]) {
+    const [head, ...body] = rows.map(row => `| ${row.map(escapeCell).join(' | ')} |`);
+    return [head, `|${rows[0].map(() => ' --- ').join('|')}|`, ...body].join('\n');
+}
+
+/** Running text with headings, lists and tables, for notes and for other programs to work on. */
 export function toMarkdown(result: OcrResult) {
-    const usualHeight = median(result.pages.flatMap(page => page.lines.filter(line => readableWords(line).length).map(lineHeight)));
-    const pages = result.pages.map(page => paragraphs(page).map(lines => {
+    const usualHeight = median(result.pages.flatMap(page => page.lines.filter(line => readableWords(line).length && !line.cell).map(lineHeight)));
+    const pages = result.pages.map(page => pageParts(page).map((part) => {
+        if (isTable(part)) return markdownTable(part.rows);
+        const { lines } = part;
         const text = joinLines(lines.map(lineText));
         if (BULLET.test(text)) return `- ${escapeMarkdown(text.replace(BULLET, ''))}`;
         const height = median(lines.map(lineHeight));
@@ -74,6 +75,7 @@ export function toHocr(result: OcrResult) {
         const number = page.pageIndex + 1;
         let lineNumber = 0;
         let wordNumber = 0;
+        // Each cell of a table is a paragraph of its own, in the order of the rows.
         const parts = paragraphs(page).map((lines, index) => {
             const spans = lines.map((line) => {
                 const words = readableWords(line).map(word =>
@@ -115,10 +117,15 @@ export function toJson(result: OcrResult) {
             orientation: page.orientation,
             skew: page.skew,
             text: pageText(page),
+            // Only when the page was looked at for them: a table is where it is, and has that many rows and columns.
+            ...(page.tables ? { tables: page.tables.map(table => ({ box: roundBox(table.box), rows: table.rows, columns: table.columns })) } : {}),
             lines: page.lines.filter(line => readableWords(line).length).map(line => ({
                 text: lineText(line),
                 box: roundBox(line.box),
                 paragraph: line.paragraph,
+                // The part of the page, such as a column, and for a line of a table its cell.
+                ...(line.block === undefined ? {} : { block: line.block }),
+                ...(line.cell ? { cell: [line.cell.table, line.cell.row, line.cell.column] } : {}),
                 words: readableWords(line).map(word => ({
                     text: word.text.trim(), confidence: Math.round(word.confidence), box: roundBox(word.box),
                 })),

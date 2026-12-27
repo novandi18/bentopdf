@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OCR benchmark (development only)</title>
+    <style>
+        body { font: 14px system-ui, sans-serif; margin: 1.5rem; background: #111827; color: #e5e7eb; }
+        img { max-width: 100%; margin-top: 1rem; border: 1px solid #374151; }
+        code { background: #1f2937; padding: 0.1rem 0.3rem; border-radius: 0.25rem; }
+    </style>
+</head>
+<body>
+    <h1>OCR benchmark</h1>
+    <p>This page is for development and is not part of the site. Run <code>npm run bench:ocr</code>, which opens it and calls <code>window.bench</code>.</p>
+    <p>To look at a sample, call for example <code>bench.preview({ script: 'latin', condition: 'photo' })</code> in the console.</p>
+    <img alt="">
+    <script type="module" src="./bench-page.ts"></script>
+</body>
+</html>

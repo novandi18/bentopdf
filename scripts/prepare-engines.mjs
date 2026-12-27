@@ -149,6 +149,55 @@ const models = (process.env.OCR_AI_MODELS ?? '').split(',').map(id => id.trim())
 const hasModels = !models.includes('none');
 const DETECTION = 'detection'; // Finds the lines of text. Needed with every model.
 // The program that runs the models goes with them.
+/** The fonts of the PDF editor, by group. The site reads the same list. */
+const fontGroups = JSON.parse(await readFile(join(root, 'src', 'js', 'config', 'editor-fonts.json'), 'utf8'));
+// Limits the fonts of a build, for example EDITOR_FONTS=latin. "none" leaves all out.
+const wantedFonts = (process.env.EDITOR_FONTS ?? '').split(',').map(id => id.trim()).filter(Boolean);
+
+/**
+ * Makes public/pdf-fonts/<version>/ hold the wanted fonts, and nothing else: everything
+ * in public/ ends up in the build.
+ */
+async function prepareFonts() {
+    const packageDir = name => join(root, 'node_modules', name);
+    // The folder is named after the versions of all packages, as in vite.config.ts.
+    const versions = await Promise.all(Object.values(fontGroups).map(async group =>
+        JSON.parse(await readFile(join(packageDir(group.package), 'package.json'), 'utf8')).version));
+    const version = [...new Set(versions)].join('-');
+    const fontsDir = join(root, 'public', 'pdf-fonts');
+    const outputDir = join(fontsDir, version);
+    const wanted = Object.entries(fontGroups)
+        .filter(([id]) => (wantedFonts.length ? wantedFonts.includes(id) : true))
+        .flatMap(([, group]) => group.files.map(([path]) => ({ file: path.split('/').pop(), source: join(packageDir(group.package), path) })));
+    const LICENSE = 'LICENSE.txt';
+
+    for (const name of existsSync(fontsDir) ? await readdir(fontsDir) : []) {
+        if (name !== version) await rm(join(fontsDir, name), { recursive: true, force: true });
+    }
+    await mkdir(outputDir, { recursive: true });
+    const present = await readdir(outputDir);
+    const isWanted = name => wanted.some(font => font.file === name) || (name === LICENSE && wanted.length > 0);
+    await Promise.all(present.filter(name => !isWanted(name)).map(name => rm(join(outputDir, name), { force: true })));
+
+    const missing = wanted.filter(font => !present.includes(font.file));
+    if (!missing.length) return;
+    console.log(`Preparing ${missing.length} fonts of the PDF editor (only needed once)...`);
+    await Promise.all(missing.map(async ({ file, source }) => {
+        // Under another name first, so that an interrupted run leaves no half font.
+        const temp = join(outputDir, `${file}.tmp`);
+        await copyFile(source, temp);
+        await rename(temp, join(outputDir, file));
+    }));
+    await copyFile(join(packageDir(fontGroups.latin.package), 'LICENSE'), join(outputDir, LICENSE));
+}
+
+const STAMP_LOCALES = ['de', 'en', 'es', 'fr', 'ja', 'nl', 'sv', 'zh-CN'];
+
+const copyInto = async (source, target) => {
+    await mkdir(dirname(target), { recursive: true });
+    await copyFile(source, target);
+};
+
 if (!hasModels) await Promise.all(['ocr-ai', 'ort'].map(folder => rm(join(root, 'public', folder), { recursive: true, force: true })));
 
 await Promise.all([
@@ -177,6 +226,13 @@ await Promise.all([
         gzip(from('dist/ort-wasm-simd-threaded.jsep.wasm'), to('ort-wasm-simd-threaded.jsep.wasm.gz')),
         writeFile(to('NOTICE.txt'), ORT_NOTICE),
     ]),
+    // The editor would download these two from a CDN: the stamps that it offers, and
+    // the fonts for text whose own font is not in the PDF.
+    prepare('pdf-stamps', '@embedpdf/default-stamps', (from, to) => [
+        ...STAMP_LOCALES.flatMap(locale => ['manifest.json', 'stamps.pdf'].map(name => copyInto(from(`${locale}/${name}`), to(`${locale}/${name}`)))),
+        copyFile(from('LICENSE'), to('LICENSE.txt')),
+    ]),
+    prepareFonts(),
     hasModels && fetchAssets('ocr-ai', assets.models, id => `${assets.models.files[id].name}.tar`,
         models.length ? [...new Set([...models, DETECTION])] : [], 'OCR_AI_MODELS'),
 ]);

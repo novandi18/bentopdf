@@ -479,3 +479,83 @@ details>summary .icon {
 details[open]>summary .icon {
     transform: rotate(45deg);
 }
+/* Changing the text of a PDF in the editor (src/js/logic/pdf-editor-text.ts). */
+#editor-text-pages {
+  position: relative;
+  background: #111827;
+}
+.editor-text-page {
+  position: relative;
+  margin: 0 auto 1.5rem;
+  background: #fff;
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.5);
+}
+.editor-text-page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.editor-text-layer {
+  position: absolute;
+  inset: 0;
+}
+.editor-text-line {
+  position: absolute;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  cursor: text;
+}
+.editor-text-line:hover,
+.editor-text-line:focus-visible {
+  border-color: #6366f1;
+  background: rgb(99 102 241 / 0.12);
+  outline: none;
+}
+/* Recognized text of a scan, which is not drawn. */
+.editor-text-line[data-kind='ocr']:hover,
+.editor-text-line[data-kind='ocr']:focus-visible {
+  border-color: #ca8a04;
+  background: rgb(250 204 21 / 0.18);
+}
+.editor-text-line[data-obstacle] {
+  cursor: not-allowed;
+}
+.editor-text-line[data-obstacle]:hover {
+  border-color: #9ca3af;
+  border-style: dashed;
+  background: rgb(156 163 175 / 0.15);
+}
+.editor-text-unsure {
+  position: absolute;
+  border-bottom: 2px solid #eab308;
+  pointer-events: none;
+}
+.editor-text-box {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  padding: 0 4px;
+  border: 2px solid #6366f1;
+  border-radius: 3px;
+  line-height: 1;
+  outline: none;
+}
+.editor-text-hint {
+  position: absolute;
+  top: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 90%;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  background: rgb(17 24 39 / 0.92);
+  color: #e5e7eb;
+  font-size: 0.875rem;
+}
+#editor-text[aria-busy='true'] .editor-text-layer {
+  pointer-events: none;
+}

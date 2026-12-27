@@ -30,6 +30,22 @@ export interface OcrLine {
     descent?: number;
     /** Lines of one paragraph have the same number. */
     paragraph: number;
+    /**
+     * Lines of one part of the page have the same number: a column, a heading over
+     * the columns, a table. Without it, the whole page is one part.
+     */
+    block?: number;
+    /** For a line in a table: which table of the page, and the cell it is in, counted from 0. */
+    cell?: TableCell;
+}
+
+export interface TableCell { table: number; row: number; column: number }
+
+/** A table on a page. Its text is in the lines that have a cell of it. */
+export interface OcrTable {
+    box: Box;
+    rows: number;
+    columns: number;
 }
 
 export type Orientation = 0 | 90 | 180 | 270;
@@ -42,7 +58,9 @@ export interface OcrPage {
     height: number;
     /** From pixels of that image to the coordinates used in the content of the PDF page. */
     imageToPdf: Matrix;
+    /** In the order in which they are read: column by column, and a table row by row. */
     lines: OcrLine[];
+    tables?: OcrTable[];
     /** How many degrees clockwise the page has to be turned to be upright. */
     orientation: Orientation;
     /** How many degrees clockwise the scan was tilted. */
@@ -75,6 +93,8 @@ export interface OrientationGuess {
     degrees: Orientation;
     /** Name of the writing system, such as "Latin" or "Cyrillic". */
     script: string | null;
+    /** How much better the writing system fits than the next one. Below 1, it is a guess. */
+    scriptConfidence: number;
 }
 
 export interface OcrEngine {
@@ -88,12 +108,35 @@ export interface OcrEngine {
     dispose(): Promise<void>;
 }
 
+/**
+ * Settings of the engines other than those the site uses. They are for measuring
+ * what a setting does (bench/variants.json): what proved better became the default.
+ */
+export interface EngineTuning {
+    /**
+     * Standard engine: how the lines are looked for. 3 finds columns and pictures on
+     * the page itself, 6 takes the page as one block of text, 11 takes words where they are.
+     */
+    pageMode?: 3 | 4 | 6 | 11;
+    /**
+     * AI engine: false spreads the words of a line over the line by their lengths, as
+     * it was before the model was asked where they are (engines/ctc.ts).
+     */
+    wordPlaces?: boolean;
+    /**
+     * AI engine: false does not read again the numbers that the model for the Arabic
+     * alphabet leaves out of a line (unreadParts in engines/ctc.ts).
+     */
+    numbers?: boolean;
+}
+
 export interface EngineOptions {
     languages: string[];
     /** Number of pages that will be recognized. */
     pageCount: number;
     /** Pixels per inch of the pictures. */
     resolution: number;
+    tuning?: EngineTuning;
     /** Called when a language or model has to be downloaded first, with its name. */
     onDownload?: (name: string) => void;
 }

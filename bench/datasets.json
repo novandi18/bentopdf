@@ -1,0 +1,56 @@
+{
+  "about": "Scans with known text for the accuracy benchmark. They are downloaded by scripts/fetch-bench-data.mjs for development only: they are not part of the repository or of the site.",
+  "sets": [
+    {
+      "id": "tesseract",
+      "source": "https://github.com/tesseract-ocr/test (Apache-2.0), the test images of the Tesseract project. The pages named 8071 and 8087 are scans of magazine pages from the UNLV-ISRI test data.",
+      "base": "https://raw.githubusercontent.com/tesseract-ocr/test/3ea1099664211958cb5c66c2bc69fb6652254a37/testing/",
+      "pages": [
+        {
+          "name": "magazine page, black and white",
+          "image": "8071_093.3B.tif",
+          "imageSha256": "d4f01cba19c99f8894d94a6d43eb8ed8013f8cf17fc08af9346bb9fb3697d452",
+          "text": "8071_093.3B.txt",
+          "textSha256": "29f290e47012a809f5139c796493b3c693e44e009dd8fb3dafe15420e8b4c7d5",
+          "languages": [
+            "eng"
+          ]
+        },
+        {
+          "name": "magazine page 2, black and white",
+          "image": "8087_054.3B.tif",
+          "imageSha256": "dab6db0f4c32296f313c7f1e7e139b13d7c69be65c64d6016f85ea67ebca9102",
+          "text": "8087_054.3B.txt",
+          "textSha256": "9965c66f974f85c25e51041b47aceed287dd2302abd64d7e969af674dca83edb",
+          "languages": [
+            "eng"
+          ]
+        },
+        {
+          "name": "five languages, drawn",
+          "image": "eurotext.tif",
+          "imageSha256": "7b9bd14aba7d5e30df686fbb6f71782a97f48f81b32dc201a1b75afe6de747d6",
+          "text": "eurotext.txt",
+          "textSha256": "26a43b5107b51054910b89f6fea67a03125b5737c0200e588121d4d132c7f3cb",
+          "languages": [
+            "eng",
+            "deu",
+            "fra",
+            "ita",
+            "spa"
+          ]
+        },
+        {
+          "name": "two fonts, drawn",
+          "image": "phototest.tif",
+          "imageSha256": "d2241a1eb6d6cd2eb6544b8e228c2862c852b7467d16ed636caa32179b780692",
+          "text": "phototest.txt",
+          "textSha256": "76ef157baeb6ab275b7d90f310477a8060d5822aea2b2e05d480f459b016a6ed",
+          "languages": [
+            "eng"
+          ]
+        }
+      ]
+    }
+  ]
+}
