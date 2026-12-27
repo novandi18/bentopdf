@@ -105,13 +105,15 @@ const OBSTACLES: Record<string, string> = {
     unknown: 'The PDF does not tell which letters these are. This text cannot be changed here.',
     letters: 'No font of this app has all of these letters:',
     page: 'This change would damage other parts of the page, so it was not made.',
+    overflow: 'The text still exceeds the available space at 4 pt. Shorten the line to fit.',
 };
 
 /** What a change did, in words for the status line. */
 function describeOutcome(outcome: Extract<EditOutcome, { status: 'done' }>, isFontChosen = false) {
     const notes: string[] = [];
     if (outcome.font === 'site' && !isFontChosen) notes.push('The font of this line does not have all the letters, so the line is written with another font.');
-    if (outcome.isTooLong) notes.push('The line is longer than its room, and may run over other text.');
+    if (outcome.fittedSize) notes.push(`Text reduced to ${outcome.fittedSize.toFixed(1)} pt to fit the line.`);
+    else if (outcome.isTooLong) notes.push('The line is longer than its room, and may run over other text.');
     else if (outcome.squeezed < 1) notes.push('The letters were made a little narrower to fit the line.');
     return notes.join(' ') || 'Changed.';
 }
@@ -119,6 +121,7 @@ function describeOutcome(outcome: Extract<EditOutcome, { status: 'done' }>, isFo
 /** The same for a line of a scan that was painted over. */
 function describeCover(outcome: Extract<EditOutcome, { status: 'done' }>, hasText: boolean) {
     if (!hasText) return 'Removed from the page.';
+    if (outcome.fittedSize) return describeOutcome(outcome, true);
     if (outcome.isTooLong) return 'Changed on the page. The line is longer than its room, and may run over other text.';
     if (outcome.squeezed < 1) return 'Changed on the page. The letters were made a little narrower to fit the line.';
     return 'Changed on the page.';
@@ -261,13 +264,16 @@ export function setupTextEditing(host: TextEditHost) {
         view.element.append(hint);
     }
 
+    function renderScale(view: PageView) {
+        const { width, height } = client.sizes[view.index];
+        const sharp = Math.min(window.devicePixelRatio || 1, 2);
+        return Math.min(zoom * sharp, Math.sqrt(MOST_PIXELS / (width * height)));
+    }
+
     /** Draws a page that is in sight, and puts its lines over it. */
     async function drawPage(view: PageView) {
         const turn = ++view.drawing;
-        const { width, height } = client.sizes[view.index];
-        const sharp = Math.min(window.devicePixelRatio || 1, 2);
-        const scale = Math.min(zoom * sharp, Math.sqrt(MOST_PIXELS / (width * height)));
-        const [picture, lines] = await Promise.all([client.render(view.index, scale), readLines(view.index)]);
+        const [picture, lines] = await Promise.all([client.render(view.index, renderScale(view)), readLines(view.index)]);
         if (turn !== view.drawing || !view.isShown) return;
         view.canvas.width = picture.width;
         view.canvas.height = picture.height;
@@ -331,7 +337,7 @@ export function setupTextEditing(host: TextEditHost) {
     /** Shows the pages at another size. The line that is typed in is saved first. */
     function setZoom(next: number) {
         if (!box && !isBusy) return applyZoom(next);
-        return settle().then(() => { if (client) applyZoom(next); });
+        return settle().then(() => { if (client && !box) applyZoom(next); });
     }
 
     function applyZoom(next: number) {
@@ -392,12 +398,27 @@ export function setupTextEditing(host: TextEditHost) {
         colorInput.value = toHex(look.color);
     }
 
-    /** The box to type in, and the line that it is over. With the look of the line as it was and as it is chosen, when it has one. */
+    /** Keep the input in the toolbar so it never covers the PDF preview. */
     let box: { input: HTMLInputElement; view: PageView; order: number; first: Look | null; look: Look | null; paper: Color } | null = null;
+    let previewTimer: number;
+    let renderingPreview = false;
+    let revision = 0;
+    const preview = document.createElement('canvas');
+    preview.className = 'editor-text-preview';
+    preview.setAttribute('aria-hidden', 'true');
+
+    function clearPreview() {
+        window.clearTimeout(previewTimer);
+        revision++;
+        preview.remove();
+        preview.width = preview.height = 0;
+    }
 
     function closeBox(isFocusKept = true) {
         if (!box) return;
         const { input, view, order } = box;
+        clearPreview();
+        view.layer.querySelector('[data-editing]')?.removeAttribute('data-editing');
         box = null;
         showLook(null);
         input.remove();
@@ -429,13 +450,6 @@ export function setupTextEditing(host: TextEditHost) {
             ? { font: 'own', size: points, color: [...shown.line.color] as Color }
             : { font: scanFont, size: points, color: inkAt(view, shown.box) };
         Object.assign(input.style, {
-            left: `${shown.box.x * zoom - 4}px`,
-            top: `${shown.box.y * zoom - 3}px`,
-            height: `${shown.box.height * zoom + 6}px`,
-            minWidth: `${shown.box.width * zoom + 28}px`,
-            width: `${Math.max(shown.text.length + 2, 6)}ch`,
-            maxWidth: `${Math.max(120, (client.sizes[view.index].width - shown.box.x) * zoom)}px`,
-            fontSize: `${Math.max(9, points * zoom)}px`,
             // Text that is not drawn has no look of its own. It is shown as a note on the scan.
             background: isHidden ? '#fef9c3' : `rgb(${paper.join(', ')})`,
             color: '#111827',
@@ -444,12 +458,14 @@ export function setupTextEditing(host: TextEditHost) {
             input.style.fontWeight = shown.line.isBold ? '700' : '400';
             input.style.fontStyle = shown.line.isItalic ? 'italic' : 'normal';
         }
-        input.addEventListener('input', () => { input.style.width = `${Math.max(input.value.length + 2, 6)}ch`; });
+        input.addEventListener('input', schedulePreview);
         input.addEventListener('keydown', (event) => {
+            if (event.isComposing) return;
             if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
                 closeBox();
+                setStatus('Click a line of text to change it.');
             } else if (event.key === 'Enter' || event.key === 'Tab') {
                 event.preventDefault();
                 commit(event.key === 'Tab' ? (event.shiftKey ? -1 : 1) : 0);
@@ -460,12 +476,15 @@ export function setupTextEditing(host: TextEditHost) {
             }
         });
         input.addEventListener('blur', leaveBox);
-        view.layer.append(input);
+        const selected = view.layer.querySelector<HTMLElement>(`[data-order="${order}"]`);
+        selected?.setAttribute('data-editing', '');
+        byId('editor-text-status').before(input);
         box = { input, view, order, first, look: first && { ...first }, paper };
         showLook(first, shown.kind === 'pdf');
         paintBox();
         input.focus();
         input.select();
+        selected?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
         setStatus(isHidden
             ? 'This text is not drawn on the page: it is what a search finds, and what is copied. Enter saves, Escape leaves it.'
             : shown.kind === 'ocr'
@@ -497,8 +516,6 @@ export function setupTextEditing(host: TextEditHost) {
         const kind = look.font !== 'own' ? look.font
             : shown?.kind === 'pdf' ? (shown.line.isMonospace ? 'mono' : shown.line.isSerif ? 'serif' : 'sans') : 'serif';
         input.style.fontFamily = FAMILIES[kind];
-        input.style.fontSize = `${Math.max(9, look.size * zoom)}px`;
-        input.style.height = `${Math.max(shown?.box.height ?? 0, look.size * 1.15) * zoom + 6}px`;
         // On dark paper, dark letters cannot be read while typing, and the same for light ones.
         input.style.color = isDark(paper) === isDark(look.color) ? (isDark(paper) ? '#ffffff' : '#111827') : `rgb(${look.color.join(', ')})`;
     }
@@ -514,8 +531,82 @@ export function setupTextEditing(host: TextEditHost) {
         };
     }
 
+    function visibleEdit(shown: ShownLine, view: PageView, text: string): Edit {
+        const chosen = chosenLook();
+        const page = view.index;
+        if (shown.kind === 'pdf') return { kind: 'line', page, line: shown.line.index, change: { text, ...chosen } };
+        const cover = coverOf(modelPage(page), infos.get(page).toView, shown.line, text);
+        if (chosen.size) cover.originalSize = cover.size;
+        for (const other of view.lines) {
+            const area = other.box;
+            if (area.x >= shown.box.x + shown.box.width && area.y < shown.box.y + shown.box.height
+                && area.y + area.height > shown.box.y) {
+                cover.rightEdge = Math.min(cover.rightEdge ?? Infinity, area.x - 2);
+            }
+        }
+        const font = box.look.font === 'own' ? scanFont : box.look.font;
+        return { kind: 'cover', page, cover: { ...cover, ...chosen, font } };
+    }
+
+    function schedulePreview() {
+        if (!box?.look) return;
+        const open = box;
+        const { view, input, order } = open;
+        const shown = view.lines[order];
+        const text = input.value.replace(/\s+/g, ' ').trim();
+        if (text === shown.text && !Object.keys(chosenLook()).length) {
+            clearPreview();
+            setStatus('Enter saves, Escape leaves it. Tab goes to the next line.');
+            return;
+        }
+        window.clearTimeout(previewTimer);
+        const turn = ++revision;
+        const engine = client;
+        const edit = visibleEdit(shown, view, text);
+        const current = () => turn === revision && box === open && client === engine;
+        setStatus('Updating preview…');
+        const render = async () => {
+            if (!current()) return;
+            // A slow page should not queue a separate PDF rewrite for every pause in typing.
+            if (renderingPreview) {
+                previewTimer = window.setTimeout(render, 100);
+                return;
+            }
+            renderingPreview = true;
+            try {
+                const scale = renderScale(view);
+                let result = await engine.preview(edit, scale);
+                if (!current()) return;
+                if (result.outcome.status === 'font' && await loadFont(result.outcome.need, engine)) {
+                    if (!current()) return;
+                    result = await engine.preview(edit, scale);
+                }
+                if (!current()) return;
+                const { picture, outcome } = result;
+                if (!picture || outcome.status !== 'done') {
+                    clearPreview();
+                    setStatus(outcome.status === 'refused' ? OBSTACLES[outcome.reason] : 'No matching font is available.');
+                    return;
+                }
+                preview.width = picture.width;
+                preview.height = picture.height;
+                preview.getContext('2d').putImageData(new ImageData(picture.data as Uint8ClampedArray<ArrayBuffer>, picture.width, picture.height), 0, 0);
+                view.layer.before(preview);
+                const note = describeOutcome(outcome, Boolean(chosenLook().font) || shown.kind === 'ocr');
+                setStatus(`Preview · ${note === 'Changed.' ? '' : note + ' '}Enter saves, Escape cancels.`);
+            } catch {
+                if (!current()) return;
+                clearPreview();
+                setStatus('Preview unavailable. Press Enter to try applying this change.');
+            } finally {
+                if (engine === client) renderingPreview = false;
+            }
+        };
+        previewTimer = window.setTimeout(render, 300);
+    }
+
     /** Loads the font that a change asks for. Resolves with its size in bytes, or 0 when this app does not have such a font. */
-    async function loadFont(need: FontNeed) {
+    async function loadFont(need: FontNeed, engine = client) {
         // A build can leave out the serif and the monospaced fonts. Then the line is written with the plain one.
         const font = pickFont(need.group, need.isBold, need.isItalic)
             ?? (need.group === 'serif' || need.group === 'mono' ? pickFont('latin', need.isBold, need.isItalic) : null);
@@ -524,7 +615,8 @@ export function setupTextEditing(host: TextEditHost) {
         const bytes = await (await fetchFile(font.url)).arrayBuffer();
         // Read before the bytes are handed to the engine: they are gone from here then.
         const size = bytes.byteLength;
-        await client.addFont(fontKey(need), bytes);
+        if (engine !== client) return 0;
+        await engine.addFont(fontKey(need), bytes);
         return size;
     }
 
@@ -549,7 +641,7 @@ export function setupTextEditing(host: TextEditHost) {
         }
         // Saving can change the lines of the page. So the line is looked for by its place.
         settle().then(() => {
-            if (!client) return;
+            if (!client || box) return;
             const order = view.lines.findIndex(line => Math.abs(line.box.x - at.x) < 3 && Math.abs(line.box.y - at.y) < 3);
             if (order >= 0) openBox(view, order);
         });
@@ -623,26 +715,22 @@ export function setupTextEditing(host: TextEditHost) {
 
     async function save(move: number, isFocusKept: boolean) {
         if (!box) return;
+        const draft = box;
+        let overflow = false;
         const { input, view, order } = box;
         const shown = view.lines[order];
         const text = input.value.replace(/\s+/g, ' ').trim();
         const chosen = chosenLook();
-        const font = box.look?.font;
+        const edit = shown && (shown.kind === 'pdf' || scanMode === 'page') ? visibleEdit(shown, view, text) : null;
         closeBox(isFocusKept && !move);
         if (shown && (text !== shown.text.replace(/\s+/g, ' ').trim() || Object.keys(chosen).length)) {
             await busy(async () => {
                 if (shown.kind === 'ocr') {
                     const recognized = modelPage(view.index);
                     let note = '';
-                    if (scanMode === 'page') {
+                    if (edit?.kind === 'cover') {
                         // A picture does not tell its font. The one that was chosen last is the best guess for the next line.
-                        if (font && font !== 'own') scanFont = font;
-                        const { size, color } = chosen;
-                        const edit: Edit = {
-                            kind: 'cover',
-                            page: view.index,
-                            cover: { ...coverOf(recognized, infos.get(view.index).toView, shown.line, text), font: scanFont, ...(size && { size }), ...(color && { color }) },
-                        };
+                        scanFont = edit.cover.font;
                         const outcome = await applyEdit(edit);
                         if (outcome.status === 'done') {
                             // The line is text of the PDF now. Its recognized words go, or a search would find it twice.
@@ -652,8 +740,9 @@ export function setupTextEditing(host: TextEditHost) {
                             setStatus(`${describeCover(outcome, Boolean(text))}${fontNote}`);
                             return;
                         }
-                        if (outcome.status === 'refused' && outcome.reason === 'page') {
-                            setStatus(OBSTACLES.page);
+                        if (outcome.status === 'refused' && (outcome.reason === 'page' || outcome.reason === 'overflow')) {
+                            overflow = outcome.reason === 'overflow';
+                            setStatus(OBSTACLES[outcome.reason]);
                             return;
                         }
                         note = NOT_DRAWN[outcome.status === 'font' ? 'font' : outcome.reason] ?? NOT_DRAWN.script;
@@ -668,7 +757,6 @@ export function setupTextEditing(host: TextEditHost) {
                         : text ? 'Changed. This text is not drawn: it is what a search finds.' : 'Removed.');
                     return;
                 }
-                const edit: Edit = { kind: 'line', page: view.index, line: shown.line.index, change: { text, ...chosen } };
                 const outcome = await applyEdit(edit);
                 if (outcome.status === 'done') {
                     const { shared } = outcome;
@@ -683,9 +771,18 @@ export function setupTextEditing(host: TextEditHost) {
                 } else if (outcome.status === 'font') {
                     setStatus('The font of this line does not have all of these letters, and this app has no font that does.');
                 } else {
+                    overflow = outcome.reason === 'overflow';
                     setStatus(`${OBSTACLES[outcome.reason]}${outcome.reason === 'letters' && outcome.letters ? ` ${[...new Set(outcome.letters)].join(' ')}` : ''}`);
                 }
             });
+        }
+        if (overflow && client) {
+            box = draft;
+            byId('editor-text-status').before(input);
+            view.layer.querySelector(`[data-order="${order}"]`)?.setAttribute('data-editing', '');
+            showLook(box.look, shown.kind === 'pdf');
+            input.focus();
+            return;
         }
         if (!move) return;
         // The lines of the page may have changed, so the next one is looked for by its place.
@@ -713,6 +810,7 @@ export function setupTextEditing(host: TextEditHost) {
 
     async function redo() {
         await settle();
+        if (box) return;
         await busy(async () => {
             const step = undone.pop();
             if (!step) return;
@@ -732,6 +830,8 @@ export function setupTextEditing(host: TextEditHost) {
     const currentPage = () => Math.max(0, pages.findIndex(view => view.element.offsetTop + view.element.offsetHeight > list.scrollTop + 8));
 
     function close() {
+        closeBox(false);
+        renderingPreview = false;
         closing.abort();
         observer?.disconnect();
         observer = null;
@@ -781,7 +881,7 @@ export function setupTextEditing(host: TextEditHost) {
     async function finish() {
         // With the line that is typed in.
         await settle();
-        if (!client || isBusy) return;
+        if (!client || isBusy || box) return;
         if (!steps.length) {
             await leave();
             return;
@@ -872,6 +972,7 @@ export function setupTextEditing(host: TextEditHost) {
         if (!box?.look) return;
         box.look.font = fontSelect.value as FontChoice;
         paintBox();
+        schedulePreview();
         box.input.focus();
     }, { signal });
     sizeInput.addEventListener('input', () => {
@@ -879,11 +980,13 @@ export function setupTextEditing(host: TextEditHost) {
         if (!box?.look || !(size >= SMALLEST_SIZE && size <= LARGEST_SIZE)) return;
         box.look.size = size;
         paintBox();
+        schedulePreview();
     }, { signal });
     colorInput.addEventListener('input', () => {
         if (!box?.look) return;
         box.look.color = fromHex(colorInput.value);
         paintBox();
+        schedulePreview();
     }, { signal });
     colorInput.addEventListener('change', () => box?.input.focus(), { signal });
     format.addEventListener('keydown', (event) => {

@@ -14,6 +14,7 @@ export type WorkerRequest =
     | { type: 'lines'; id: number; page: number }
     | { type: 'font'; id: number; key: string; bytes: ArrayBuffer }
     | { type: 'apply'; id: number; edit: Edit }
+    | { type: 'preview'; id: number; edit: Edit; scale: number }
     | { type: 'undo'; id: number }
     | { type: 'save'; id: number };
 
@@ -24,6 +25,7 @@ export interface WorkerReplies {
     lines: { lines: TextLine[] };
     font: { isLoaded: true };
     apply: { outcome: EditOutcome };
+    preview: ReturnType<EditSession['preview']>;
     undo: { page: number | null };
     save: { bytes: ArrayBuffer };
 }
@@ -51,6 +53,10 @@ async function answer(request: WorkerRequest): Promise<{ reply: WorkerReplies[ke
             session.addFont(request.key, new Uint8Array(request.bytes));
             return { reply: { isLoaded: true } };
         case 'apply': return { reply: { outcome: session.apply(request.edit) } };
+        case 'preview': {
+            const reply = session.preview(request.edit, request.scale);
+            return { reply, transfer: reply.picture ? [reply.picture.data.buffer] : [] };
+        }
         case 'undo': return { reply: { page: session.undo() } };
         case 'save': {
             const saved = session.save();

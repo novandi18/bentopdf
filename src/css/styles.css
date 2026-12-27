@@ -575,11 +575,23 @@ details[open]>summary .icon {
   border-bottom: 2px solid #eab308;
   pointer-events: none;
 }
-.editor-text-box {
+.editor-text-preview {
   position: absolute;
-  z-index: 2;
+  inset: 0;
+  pointer-events: none;
+}
+.editor-text-line[data-editing] {
+  border-color: #6366f1;
+  background: transparent;
+}
+.editor-text-box {
+  flex: 1 0 100%;
+  min-width: 0;
+  width: 100%;
+  font-size: 16px;
+  height: 2.5rem;
   box-sizing: border-box;
-  padding: 0 4px;
+  padding: 0 0.625rem;
   border: 2px solid #6366f1;
   border-radius: 3px;
   line-height: 1;
