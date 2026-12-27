@@ -1,4 +1,4 @@
-import { resetState } from './state.js';
+import { resetState, state } from './state.js';
 import { formatBytes } from './utils/helpers.js';
 import { ocrControlsHTML } from './ocr/controls.js';
 import { EXPORT_TYPES } from './ocr/export.js';
@@ -12,6 +12,7 @@ export const dom = {
     toolInterface: document.getElementById('tool-interface'),
     toolContent: document.getElementById('tool-content'),
     backToGridBtn: document.getElementById('back-to-grid'),
+    extendedModeBtn: document.querySelector<HTMLButtonElement>('#extended-mode'),
     loaderModal: document.getElementById('loader-modal'),
     loaderText: document.getElementById('loader-text'),
     alertModal: document.getElementById('alert-modal'),
@@ -40,8 +41,41 @@ export const showAlert = (title: any, message: any) => {
 
 export const hideAlert = () => dom.alertModal.classList.add('hidden');
 
-export const switchView = (view: any) => {
+function setExtendedMode(enabled: boolean) {
+    document.body.toggleAttribute('data-tool-extended', enabled);
+    dom.extendedModeBtn.querySelector('span').textContent = enabled ? 'Exit Extended Mode' : 'Extended Mode';
+}
+
+export function setupExtendedMode() {
+    dom.extendedModeBtn.addEventListener('click', () => {
+        const enabled = !document.body.hasAttribute('data-tool-extended');
+        setExtendedMode(enabled);
+        if (!enabled) dom.extendedModeBtn.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    });
+}
+
+const extendedTools = new Set(['edit', 'compare-pdfs', 'cropper', 'sign-pdf', 'form-filler']);
+let toolSizeObserver: ResizeObserver | undefined;
+
+export function observeToolSize(element: HTMLElement, resize: () => void) {
+    toolSizeObserver?.disconnect();
+    let width = element.clientWidth;
+    let height = element.clientHeight;
+    toolSizeObserver = new ResizeObserver(() => {
+        if (!element.isConnected || (element.clientWidth === width && element.clientHeight === height)) return;
+        width = element.clientWidth;
+        height = element.clientHeight;
+        if (width && height) resize();
+    });
+    toolSizeObserver.observe(element);
+}
+
+export const switchView = (view: 'grid' | 'tool') => {
+    setExtendedMode(false);
+    dom.extendedModeBtn.hidden = view !== 'tool' || !extendedTools.has(state.activeTool);
     if (view === 'grid') {
+        toolSizeObserver?.disconnect();
+        toolSizeObserver = undefined;
         dom.gridView.classList.remove('hidden');
         dom.toolInterface.classList.add('hidden');
         // show hero and features and header
@@ -1821,7 +1855,7 @@ cropper: () => `
     ${createFileInputHTML()}
     <div id="file-display-area" class="mt-4 space-y-2"></div>
     <div id="form-filler-options" class="hidden mt-6">
-        <div class="flex flex-col lg:flex-row gap-4 h-[80vh]">
+        <div class="form-filler-workspace flex flex-col lg:flex-row gap-4 h-[80vh]">
             
             <!-- Sidebar for form fields -->
             <div class="w-full lg:w-1/3 bg-gray-900 rounded-lg p-4 overflow-y-auto border border-gray-700 flex-shrink-0">
@@ -1834,7 +1868,7 @@ cropper: () => `
 
             <!-- PDF Viewer -->
             <div class="w-full lg:w-2/3 flex flex-col items-center gap-4">
-                <div class="flex flex-nowrap items-center justify-center gap-4 p-3 bg-gray-900 rounded-lg border border-gray-700">
+                <div class="flex flex-wrap items-center justify-center gap-4 p-3 bg-gray-900 rounded-lg border border-gray-700">
                     <button id="prev-page" class="btn p-2 rounded-full bg-gray-700 hover:bg-gray-600 disabled:opacity-50">
                         <i data-lucide="chevron-left" class="w-5 h-5"></i>
                     </button>

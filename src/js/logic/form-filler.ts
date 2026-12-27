@@ -122,6 +122,7 @@ async function setZoom(factor: number) {
 
 function handleFormChange(event: Event) {
     const input = event.target as HTMLInputElement | HTMLSelectElement;
+    const formContainer = event.currentTarget as HTMLElement;
     const name = input.name;
     let value: any;
 
@@ -139,7 +140,7 @@ function handleFormChange(event: Event) {
 
     clearTimeout(renderTimeout);
     renderTimeout = setTimeout(() => {
-        renderPage();
+        if (formContainer.isConnected) renderPage();
     }, 350);
 }
 

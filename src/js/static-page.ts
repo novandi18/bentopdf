@@ -1,6 +1,6 @@
-// Draws the icons on the pages that have no tools: about, contact, faq, privacy and terms.
+// Draws the icons on the About page.
 import {
-    createIcons, BadgeDollarSign, Code2, Instagram, Linkedin, Plus, Rocket, ShieldCheck, UserPlus, Zap,
+    createIcons, BadgeDollarSign, Code2, Rocket, ShieldCheck, UserPlus, Zap,
 } from 'lucide';
 
-createIcons({ icons: { BadgeDollarSign, Code2, Instagram, Linkedin, Plus, Rocket, ShieldCheck, UserPlus, Zap } });
+createIcons({ icons: { BadgeDollarSign, Code2, Rocket, ShieldCheck, UserPlus, Zap } });

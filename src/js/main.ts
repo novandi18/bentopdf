@@ -1,5 +1,5 @@
 import { categories } from './config/tools.js';
-import { dom, hideAlert } from './ui.js';
+import { dom, hideAlert, setupExtendedMode } from './ui.js';
 import { setupToolInterface } from './handlers/toolSelectionHandler.js';
 import { closeToolOnBack } from './navigation.js';
 import { setupOfflinePanel } from './offline-panel.js';
@@ -92,27 +92,8 @@ const init = () => {
         }
     });
     closeToolOnBack();
+    setupExtendedMode();
     dom.alertOkBtn.addEventListener('click', hideAlert);
-
-    const faqAccordion = document.getElementById('faq-accordion');
-    if (faqAccordion) {
-        faqAccordion.addEventListener('click', (e) => {
-            // @ts-expect-error TS(2339) FIXME: Property 'closest' does not exist on type 'EventTa... Remove this comment to see the full error message
-            const questionButton = e.target.closest('.faq-question');
-            if (!questionButton) return;
-
-            const faqItem = questionButton.parentElement;
-            const answer = faqItem.querySelector('.faq-answer');
-
-            faqItem.classList.toggle('open');
-
-            if (faqItem.classList.contains('open')) {
-                answer.style.maxHeight = answer.scrollHeight + 'px';
-            } else {
-                answer.style.maxHeight = '0px';
-            }
-        });
-    }
 
     setupOfflinePanel();
     setupPwa();

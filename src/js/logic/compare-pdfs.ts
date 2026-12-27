@@ -1,6 +1,7 @@
-import { showLoader, hideLoader, showAlert } from '../ui.js';
+import { showLoader, hideLoader, showAlert, observeToolSize } from '../ui.js';
 import { readFileAsArrayBuffer } from '../utils/helpers.js';
 import { icons, createIcons } from "lucide";
+import * as pdfjsLib from 'pdfjs-dist';
 
 const state = {
     pdfDoc1: null,
@@ -9,6 +10,7 @@ const state = {
     viewMode: 'overlay',
     isSyncScroll: true,
 };
+let rendering = Promise.resolve();
 
 /**
  * Renders a PDF page to fit the width of its container.
@@ -36,7 +38,23 @@ async function renderPage(pdfDoc: any, pageNum: any, canvas: any, container: any
 }
 
 
-async function renderBothPages() {
+function renderBothPages() {
+    const wrapper = document.getElementById('compare-viewer-wrapper');
+    rendering = rendering.then(async () => {
+        if (!wrapper?.isConnected) return;
+        try {
+            await drawBothPages(wrapper);
+        } catch (error) {
+            if (wrapper.isConnected) showAlert('Error', 'Could not render the PDF comparison.');
+            console.error(error);
+        } finally {
+            if (wrapper.isConnected) hideLoader();
+        }
+    });
+    return rendering;
+}
+
+async function drawBothPages(wrapper: HTMLElement) {
     if (!state.pdfDoc1 || !state.pdfDoc2) return;
 
     showLoader(`Loading page ${state.currentPage}...`);
@@ -45,19 +63,20 @@ async function renderBothPages() {
     const canvas2 = document.getElementById('canvas-compare-2');
     const panel1 = document.getElementById('panel-1');
     const panel2 = document.getElementById('panel-2');
-    const wrapper = document.getElementById('compare-viewer-wrapper');
 
     // Determine the correct container based on the view mode
     const container1 = state.viewMode === 'overlay' ? wrapper : panel1;
     const container2 = state.viewMode === 'overlay' ? wrapper : panel2;
 
-    await Promise.all([
+    const renders = await Promise.allSettled([
         renderPage(state.pdfDoc1, Math.min(state.currentPage, state.pdfDoc1.numPages), canvas1, container1),
         renderPage(state.pdfDoc2, Math.min(state.currentPage, state.pdfDoc2.numPages), canvas2, container2)
     ]);
+    for (const result of renders) {
+        if (result.status === 'rejected') throw result.reason;
+    }
 
-    updateNavControls();
-    hideLoader();
+    if (wrapper.isConnected) updateNavControls();
 }
 
 function updateNavControls() {
@@ -101,19 +120,24 @@ async function setupFileInput(inputId: any, docKey: any, displayId: any) {
         try {
             showLoader(`Loading ${file.name}...`);
             const pdfBytes = await readFileAsArrayBuffer(file);
-            // @ts-expect-error TS(2304) FIXME: Cannot find name 'pdfjsLib'.
-            state[docKey] = await pdfjsLib.getDocument(pdfBytes).promise;
+            const pdf = await pdfjsLib.getDocument(pdfBytes).promise;
+            if (!fileInput.isConnected) {
+                await pdf.destroy();
+                return;
+            }
+            state[docKey] = pdf;
 
             if (state.pdfDoc1 && state.pdfDoc2) {
                 document.getElementById('compare-viewer').classList.remove('hidden');
                 state.currentPage = 1;
+                observeToolSize(document.getElementById('compare-viewer-wrapper'), renderBothPages);
                 await renderBothPages();
             }
         } catch (e) {
-            showAlert('Error', 'Could not load PDF. It may be corrupt or password-protected.');
+            if (fileInput.isConnected) showAlert('Error', 'Could not load PDF. It may be corrupt or password-protected.');
             console.error(e);
         } finally {
-            hideLoader();
+            if (fileInput.isConnected) hideLoader();
         }
     };
 
@@ -159,6 +183,11 @@ function setViewMode(mode: any) {
 }
 
 export function setupCompareTool() {
+    state.pdfDoc1 = null;
+    state.pdfDoc2 = null;
+    state.currentPage = 1;
+    state.viewMode = 'overlay';
+    state.isSyncScroll = true;
     setupFileInput('file-input-1', 'pdfDoc1', 'file-display-1');
     setupFileInput('file-input-2', 'pdfDoc2', 'file-display-2');
 
