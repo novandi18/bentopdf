@@ -682,9 +682,8 @@ export class EditDocument {
     /** The letters that an object does not show, or that cannot be read back from it. */
     private missingLetters(page: LoadedPage, object: number, font: number, size: number, wanted: string, isHidden: boolean, known: Set<string>) {
         const { module } = this;
-        const plain = (text: string) => text.replace(/\s+/g, '');
-        // Text that is not drawn only has to be found and copied.
-        if (plain(this.textOf(page, object)) !== plain(wanted)) return plain(wanted);
+        const readBack = this.textOf(page, object).replace(/\s+/g, ' ').trim();
+        if (readBack !== wanted) return wanted;
         if (isHidden) return '';
         const draw = (letter: string) => {
             const probe = module.FPDFPageObj_CreateTextObj(this.pointer, font, size || 12);
@@ -696,7 +695,10 @@ export class EditDocument {
             module.FPDFPageObj_Destroy(probe);
             return ink;
         };
-        const unknown = [...new Set(plain(wanted))].filter(letter => !known.has(letter));
+        // Some PDF subsets map U+0020 to a visible missing-glyph symbol even
+        // though the text can be copied correctly. Check the actual outline.
+        if (wanted.includes(' ') && draw(' ')) return ' ';
+        const unknown = [...new Set(wanted)].filter(letter => letter !== ' ' && !known.has(letter));
         if (!unknown.length) return '';
         const nothing = draw(NO_LETTER);
         return unknown.filter((letter) => {

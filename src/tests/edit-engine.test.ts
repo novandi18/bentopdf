@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { degrees, PDFDocument, rgb, StandardFonts } from 'pdf-lib';
+import { degrees, decodePDFRawStream, PDFDict, PDFDocument, PDFName, PDFRawStream, rgb, StandardFonts } from 'pdf-lib';
 import { init } from '@embedpdf/pdfium';
 import fontkit from '@pdf-lib/fontkit';
+import { EditSession } from '@/js/edit/edit-session';
 import { EditDocument, EditError, fontGroupFor, fontKey, type Pdfium } from '@/js/edit/edit-engine';
 
 // The real PDFium, as the PDF editor runs it.
@@ -195,6 +196,53 @@ function inkIn(picture: { width: number; data: Uint8ClampedArray }, fromRow: num
 }
 
 describe('changing the text of a PDF', () => {
+  it('uses a fallback when adding spaces to a subset with only letters', async () => {
+    const doc = new EditDocument(pdfium, await makeSubsetPage(['SecurityConsultant']));
+    expect(doc.replaceLine(0, 0, { text: 'Security Consultant' })).toMatchObject({ status: 'font' });
+    doc.close();
+  });
+
+  it('replaces a font whose space is read as whitespace but draws a question mark', async () => {
+    const pdf = await PDFDocument.create();
+    pdf.registerFontkit(fontkit);
+    const font = await pdf.embedFont(siteFont('NotoSans-Regular.ttf'), { subset: false });
+    const page = pdf.addPage([400, 160]);
+    page.drawText('SecurityConsultant', { x: 20, y: 90, size: 16, font });
+    font.encodeText('?');
+    await pdf.flush();
+    // The PDF maps the question-mark glyph to U+0020 for text extraction.
+    const type0 = pdf.context.lookup(font.ref, PDFDict);
+    const cmap = type0.lookup(PDFName.of('ToUnicode')) as PDFRawStream;
+    const mapping = new TextDecoder().decode(decodePDFRawStream(cmap).decode());
+    const broken = mapping.replace(' <0020>', ' <EEDD>').replace(' <003F>', ' <0020>');
+    type0.set(PDFName.of('ToUnicode'), pdf.context.register(pdf.context.flateStream(broken)));
+    const doc = new EditSession(pdfium, await pdf.save());
+    const change = { text: 'Security Consultant' };
+    const edit = { kind: 'line' as const, page: 0, line: 0, change };
+    const result = doc.preview(edit, 2).outcome;
+    expect(result).toMatchObject({ status: 'font', need: { group: 'latin' } });
+    doc.addFont('latin-regular', siteFont('NotoSans-Regular.ttf'));
+    const preview = doc.preview(edit, 2);
+    expect(preview.outcome).toMatchObject({ status: 'done', font: 'site' });
+    expect(doc.apply(edit)).toMatchObject({ status: 'done', font: 'site' });
+    const saved = new EditDocument(pdfium, doc.save());
+    expect(saved.lines(0)[0].text).toBe(change.text);
+    const picture = saved.render(0, 2);
+    expect(Buffer.from(picture.data).equals(Buffer.from(preview.picture!.data))).toBe(true);
+    const start = Math.ceil(2 * (20 + font.widthOfTextAtSize('Security', 16)));
+    const end = Math.floor(2 * (20 + font.widthOfTextAtSize('Security ', 16)));
+    expect(end - start).toBeGreaterThan(3);
+    let darkest = 255;
+    for (let y = 100; y < 155; y++) {
+      for (let x = start + 1; x < end - 1; x++) {
+        darkest = Math.min(darkest, picture.data[4 * (picture.width * y + x)]);
+      }
+    }
+    expect(darkest).toBe(255);
+    saved.close();
+    doc.close();
+  });
+
   it('should write other words in the place of a line, with the font of the line', async () => {
     const doc = new EditDocument(pdfium, await makeLetter());
     const before = doc.render(0, 1);
