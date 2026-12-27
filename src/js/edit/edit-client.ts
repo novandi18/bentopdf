@@ -11,6 +11,7 @@ export interface EditClient {
     lines(page: number): Promise<TextLine[]>;
     addFont(key: string, bytes: ArrayBuffer): Promise<void>;
     apply(edit: Edit): Promise<EditOutcome>;
+    preview(edit: Edit, scale: number): Promise<WorkerReplies['preview']>;
     /** Takes the last change back. Resolves with the page that it was on. */
     undo(): Promise<number | null>;
     save(): Promise<Uint8Array>;
@@ -69,6 +70,7 @@ export async function openEditClient(wasm: ArrayBuffer, bytes: Uint8Array, passw
         lines: async page => (await call({ type: 'lines', page })).lines,
         addFont: async (key, font) => { await call({ type: 'font', key, bytes: font }, [font]); },
         apply: async edit => (await call({ type: 'apply', edit })).outcome,
+        preview: (edit, scale) => call({ type: 'preview', edit, scale }),
         undo: async () => (await call({ type: 'undo' })).page,
         save: async () => new Uint8Array((await call({ type: 'save' })).bytes),
         close: () => worker.terminate(),

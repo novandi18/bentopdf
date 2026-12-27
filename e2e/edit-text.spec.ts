@@ -27,6 +27,35 @@ async function retype(page: Page, old: string, text: string) {
 }
 
 test.describe('changing text in the PDF editor', () => {
+    test('renders the same line in the live preview and the reopened download', async ({ page }) => {
+        await page.goto('/');
+        await openEditor(page, 'report.pdf', await makeTextPdf([['Initial value', 'Another line stays here.']]), /No page is a scan/);
+        await page.click('#editor-text-start');
+        await line(page, 'Initial value').click();
+        const input = page.locator('.editor-text-box');
+        await input.fill('W'.repeat(240));
+        await expect(status(page)).toContainText('Shorten the line');
+        await page.click('#editor-text-done');
+        await expect(input).toHaveValue('W'.repeat(240));
+        await input.fill('Corrected value for this report');
+        await page.locator('#editor-text-color').fill('#1c5085');
+        await expect(status(page)).toContainText('Preview');
+        const preview = await page.locator('.editor-text-preview').evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+        await page.click('#editor-text-done');
+        await expect(page.locator('#editor-text')).toBeHidden();
+        await expect.poll(() => countInViewer(page, 'Corrected value')).toBe(1);
+        const saved = await downloadFromEditor(page);
+        const [text] = await textOfPdf(saved);
+        expect(text).toContain('Corrected value for this report');
+        expect(text).not.toContain('Initial value');
+        await page.goto('/');
+        await openEditor(page, 'export.pdf', saved, /No page is a scan/);
+        await page.click('#editor-text-start');
+        await expect(line(page, 'Corrected value')).toBeVisible();
+        const reopened = await page.locator('.editor-text-page canvas').first().evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+        expect(reopened === preview).toBe(true);
+    });
+
     test('changes a line of a PDF with text, and takes changes back', async ({ page }) => {
         const requests = watchRequests(page);
         const errors = watchErrors(page);
@@ -103,9 +132,13 @@ test.describe('changing text in the PDF editor', () => {
         await expect(box).toHaveCSS('color', 'rgb(200, 30, 30)');
         await expect(box).toHaveCSS('font-family', /Times/);
         await box.fill('The meeting was closed at noon.');
+        await expect(page.locator('.editor-text-preview')).toBeVisible();
+        await expect(status(page)).toContainText('Preview');
+        const preview = await page.locator('.editor-text-preview').evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
         await box.press('Enter');
         await expect(box).toHaveCount(0);
         await expect(status(page)).toHaveText('Changed.');
+        expect(await page.locator('.editor-text-page canvas').first().evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL())).toBe(preview);
         await expect(page.locator('#editor-text-font')).toBeDisabled();
 
         // The line tells its new look when it is opened again: it is what is in the PDF.

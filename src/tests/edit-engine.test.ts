@@ -263,7 +263,10 @@ describe('changing the text of a PDF', () => {
     expect(long.box.x + long.box.width).toBeLessThan(price.box.x);
 
     const over = doc.replaceLine(0, long.index, { text: 'Item and a description that is much too long for the room that it has here' });
-    expect(over).toMatchObject({ status: 'done', isTooLong: true, squeezed: 0.85 });
+    expect(over).toMatchObject({ status: 'done', isTooLong: false, squeezed: 0.85 });
+    const fitted = doc.lines(0).find(line => line.text.startsWith('Item and a description'));
+    expect(fitted.size).toBeLessThan(long.size);
+    expect(fitted.box.x + fitted.box.width).toBeLessThan(price.box.x);
     doc.close();
   });
 

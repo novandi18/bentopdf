@@ -34,6 +34,33 @@ const texts = (session: EditSession, page = 0) => session.lines(page).map(line =
 const change = (page: number, line: number, text: string) => ({ kind: 'line' as const, page, line, change: { text } });
 
 describe('a session of changes to a PDF', () => {
+  it('previews the exported pixels without committing the draft or losing earlier edits', async () => {
+    const session = new EditSession(pdfium, await makePages());
+    session.apply(change(0, 0, 'Updated heading'));
+    const edit = {
+      kind: 'line' as const, page: 0, line: 1,
+      change: { text: 'A longer line that has to fit safely before the right margin of this page.', size: 18, color: [20, 60, 180] as [number, number, number] },
+    };
+    const draft = session.preview(edit, 1.5);
+    expect(draft.outcome).toMatchObject({ status: 'done', fittedSize: expect.any(Number) });
+    expect(session.count).toBe(1);
+    expect(texts(session).slice(0, 2)).toEqual(['Updated heading', 'Second line']);
+    expect(session.apply(edit)).toEqual(draft.outcome);
+    const exported = new EditDocument(pdfium, session.save());
+    expect(changedShare(draft.picture, exported.render(0, 1.5), [])).toBe(0);
+    expect(exported.lines(0)[1].color).toEqual([20, 60, 180]);
+    exported.close();
+    session.close();
+  });
+
+  it('rejects text that would be clipped even at the minimum font size', async () => {
+    const session = new EditSession(pdfium, await makePages());
+    expect(session.apply(change(0, 0, 'W'.repeat(200)))).toEqual({ status: 'refused', reason: 'overflow' });
+    expect(session.count).toBe(0);
+    expect(texts(session)[0]).toBe('First line');
+    session.close();
+  });
+
   it('should make changes one after the other, and count them', async () => {
     const session = new EditSession(pdfium, await makePages());
     expect(session.pageCount).toBe(2);

@@ -95,6 +95,10 @@ export interface CoverChange {
     text: string;
     /** The text that was there. The new text gets the width that a letter of it had. */
     oldText: string;
+    /** Right edge of the available space, before the next column on a scan. */
+    rightEdge?: number;
+    /** Size estimated from the scan before the user adjusted it. */
+    originalSize?: number;
     /** Size of the letters, in points on the page as it is shown. */
     size: number;
     color?: [number, number, number];
@@ -113,6 +117,8 @@ export type ChangeOutcome =
         squeezed: number;
         /** The line is longer than its room, also with narrower letters. */
         isTooLong: boolean;
+        /** Final point size when fitting a long replacement also required a smaller font. */
+        fittedSize?: number;
         /** Where the line is in the list of the page now. -1 when it was removed, or is part of another line now. */
         line: number;
     }
@@ -193,6 +199,17 @@ const WIDEST_GAP = 1.8;
 const BASELINE_SHIFT = 0.45;
 /** A line may become this much narrower to fit into its room. Narrower than that is hard to read. */
 const NARROWEST = 0.85;
+function fitLine(width: number, room: number, size: number) {
+    const ratio = width > room && width > 0 ? Math.max(0, room / width) : 1;
+    const squeezed = Math.max(NARROWEST, ratio);
+    const reduction = Math.min(1, Math.max(4 / size, ratio / squeezed));
+    const isTooLong = width * squeezed * reduction > room + 0.5;
+    return {
+        squeezed,
+        isTooLong,
+        ...(reduction < 1 && { fittedSize: size * reduction }),
+    };
+}
 /** The width of a line is kept when the new font is up to this much wider or narrower than the old one. */
 const WIDTH_RANGE = [0.7, 1.4];
 /** A letter that no font has. Fonts draw the same sign for it as for every letter that they miss. */
@@ -736,8 +753,8 @@ export class EditDocument {
          * be used. Away from the page it can be measured and read back: PDFium leaves out
          * letters that stand on top of the same letters, as the new text does on the old.
          */
-        const make = (font: number, content: string, stretch = 1, isAway = false) => {
-            const made = module.FPDFPageObj_CreateTextObj(this.pointer, font, fontSize);
+        const make = (font: number, content: string, stretch = 1, isAway = false, size = fontSize) => {
+            const made = module.FPDFPageObj_CreateTextObj(this.pointer, font, size);
             if (!made) return 0;
             this.setText(made, content);
             const [a, b, c, d, e, f] = first.matrix;
@@ -780,12 +797,12 @@ export class EditDocument {
         let made = text ? make(font, text) : 0;
         if (text && !made) throw new EditError('line');
 
-        let squeezed = 1;
-        let isTooLong = false;
+        const points = change.size ?? (line.size || fontSize);
+        let fit = fitLine(0, 0, points);
         if (made) {
             // As wide as the old text was, when that can be told from the same font.
-            const natural = widthOf(font, line.text);
-            let stretch = natural > 0 && grow === 1 ? line.box.width / natural : 1;
+            const natural = hasChoice ? 0 : widthOf(font, line.text);
+            let stretch = natural > 0 ? line.box.width * grow / natural : 1;
             if (stretch < WIDTH_RANGE[0] || stretch > WIDTH_RANGE[1] || Math.abs(stretch - 1) < 0.02) stretch = 1;
             const { left, right } = this.extent(made, toView);
             const width = (right - left) * stretch;
@@ -797,12 +814,10 @@ export class EditDocument {
                 && record.box.y < line.box.y + line.box.height && record.box.y + record.box.height > line.box.y);
             const edge = Math.min(page.info.width - margin, ...neighbors.map(record => record.box.x - line.size * WIDEST_GAP * 1.05));
             const room = Math.max(edge - left, line.box.width);
-            if (width > room) {
-                squeezed = Math.max(NARROWEST, room / width);
-                isTooLong = width * squeezed > room + 0.5;
-            }
+            fit = fitLine(width, room, points);
             drop(made);
-            made = make(font, text, stretch * squeezed);
+            made = make(font, text, stretch * fit.squeezed, false, fontSize * ((fit.fittedSize ?? points) / points));
+            if (!made) throw new EditError('line');
             // In the place of the old text among the things of the page: under what was drawn over it.
             module.FPDFPage_RemoveObject(page.pointer, made);
             if (first.parent || !module.FPDFPage_InsertObjectAtIndex(page.pointer, made, first.top)) module.FPDFPage_InsertObject(page.pointer, made);
@@ -823,7 +838,7 @@ export class EditDocument {
         const plain = text.replace(/\s+/g, '');
         const found = made ? this.records(index).find(record => record.text.replace(/\s+/g, '').includes(plain)
             && Math.abs(record.baseline - start.y) < line.size * 0.5 && record.box.x < start.x + line.size && record.box.x + record.box.width > start.x) : undefined;
-        return { status: 'done', font: font === ownFont ? 'own' : 'site', squeezed, isTooLong, line: found?.index ?? -1 };
+        return { status: 'done', font: font === ownFont ? 'own' : 'site', ...fit, line: found?.index ?? -1 };
     }
 
     /**
@@ -922,8 +937,8 @@ export class EditDocument {
         const up = applyToVector(toContent, { x: along.y, y: -along.x });
         const origin = applyToPoint(toContent, change.from);
         const [red, green, blue] = change.color ?? [0, 0, 0];
-        const make = (content: string, stretch = 1, isAway = false) => {
-            const made = module.FPDFPageObj_CreateTextObj(this.pointer, font, change.size);
+        const make = (content: string, stretch = 1, isAway = false, size = change.size) => {
+            const made = module.FPDFPageObj_CreateTextObj(this.pointer, font, size);
             if (!made) return 0;
             this.setText(made, content);
             this.setMatrix(made, [right.x * stretch, right.y * stretch, up.x, up.y, origin.x + (isAway ? AWAY : 0), origin.y + (isAway ? AWAY : 0)]);
@@ -943,8 +958,7 @@ export class EditDocument {
             return end - left;
         };
 
-        let squeezed = 1;
-        let isTooLong = false;
+        let fit = fitLine(0, 0, change.size);
         let stretch = 1;
         if (text) {
             const probe = make(text, 1, true);
@@ -955,26 +969,25 @@ export class EditDocument {
 
             // As wide as the old text was on the scan, letter for letter.
             const natural = widthOf(change.oldText);
-            stretch = natural > 0 && length > 0 ? length / natural : 1;
+            const growth = change.originalSize ? change.size / change.originalSize : 1;
+            stretch = natural > 0 && length > 0 ? length * growth / natural : 1;
             if (stretch < WIDTH_RANGE[0] || stretch > WIDTH_RANGE[1]) stretch = 1;
             const width = widthOf(text) * stretch;
             const margin = Math.max(0, Math.min(change.from.x, page.info.width * 0.08));
-            const room = Math.max(page.info.width - margin - change.from.x, length);
-            if (width > room) {
-                squeezed = Math.max(NARROWEST, room / width);
-                isTooLong = width * squeezed > room + 0.5;
-            }
+            const edge = Math.min(page.info.width - margin, change.rightEdge ?? Infinity);
+            const room = Math.max(edge - change.from.x, length);
+            fit = fitLine(width, room, change.size);
         }
 
         module.FPDFPage_InsertObject(page.pointer, this.makeImage(paint, change.box, toView));
-        if (text && !make(text, stretch * squeezed)) throw new EditError('line');
+        if (text && !make(text, stretch * fit.squeezed, false, fit.fittedSize)) throw new EditError('line');
         if (!module.FPDFPage_GenerateContent(page.pointer)) throw new EditError('line', 'The page could not be written.');
         this.unload(index);
 
         const plain = text.replace(/\s+/g, '');
         const found = text ? this.records(index).find(record => record.text.replace(/\s+/g, '').includes(plain)
             && Math.abs(record.baseline - change.from.y) < change.size * 0.6 && record.box.x < change.from.x + change.size) : undefined;
-        return { status: 'done', font: 'site', squeezed, isTooLong, line: found?.index ?? -1 };
+        return { status: 'done', font: 'site', ...fit, line: found?.index ?? -1 };
     }
 
     /** The PDF with the changes that were made. */

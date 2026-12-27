@@ -1,4 +1,4 @@
-import { EditDocument, fontKey, type ChangeOutcome, type CoverChange, type LineChange, type Pdfium, type Picture, type Rect, type TextLine } from './edit-engine.js';
+import { EditDocument, EditError, fontKey, type ChangeOutcome, type CoverChange, type LineChange, type Pdfium, type Picture, type Rect, type TextLine } from './edit-engine.js';
 import { makePatch } from './scan-patch.js';
 
 /**
@@ -30,7 +30,7 @@ export type EditOutcome =
     | (Extract<ChangeOutcome, { status: 'done' }> & { shared?: SharedChange })
     | Exclude<ChangeOutcome, { status: 'done' }>
     /** Nothing was changed: writing the page anew changed how other parts of it look. */
-    | { status: 'refused'; reason: 'page' };
+    | { status: 'refused'; reason: 'page' | 'overflow' };
 
 /** Pixels for each point at which a page is compared before and after a change. */
 const GUARD_SCALE = 1;
@@ -160,6 +160,10 @@ export class EditSession {
             if (isFontAdded) this.replay();
             return outcome;
         }
+        if (outcome.isTooLong) {
+            this.replay();
+            return { status: 'refused', reason: 'overflow' };
+        }
 
         const boxes = old ? [grown(old.box, old.size * 0.4 + 2)] : [];
         if (edit.kind === 'cover') boxes.push(grown(edit.cover.box, edit.cover.size * 0.4 + 2));
@@ -185,6 +189,27 @@ export class EditSession {
                 })),
             },
         };
+    }
+
+    /** Render the serialized draft in isolation. Never put a preview in undo history. */
+    preview(edit: Edit, scale: number): { outcome: EditOutcome; picture?: Picture } {
+        const draft = new EditSession(this.module, this.bytes, this.password);
+        try {
+            this.fonts.forEach((bytes, key) => draft.addFont(key, bytes));
+            for (const previous of this.edits) {
+                if (draft.runWithFont(previous).outcome.status !== 'done') throw new EditError('line');
+            }
+            const outcome = draft.apply(edit);
+            if (outcome.status !== 'done') return { outcome };
+            const saved = new EditDocument(this.module, draft.save(), this.password);
+            try {
+                return { outcome, picture: saved.render(edit.page, scale) };
+            } finally {
+                saved.close();
+            }
+        } finally {
+            draft.close();
+        }
     }
 
     /** The line of a page that has the same text in a group as a line of another page. */

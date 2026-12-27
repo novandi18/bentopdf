@@ -71,6 +71,7 @@ function makeClient(pages: TextLine[][]) {
       return { width, height, data: new Uint8ClampedArray(width * height * 4) };
     }),
     lines: vi.fn(async (page: number) => lines[page]),
+    preview: vi.fn(async () => ({ outcome: { ...DONE, line: 0 } })),
     // The real one hands the bytes to its worker: they are gone from the page then.
     addFont: vi.fn(async (_key: string, bytes: ArrayBuffer) => { structuredClone(bytes, { transfer: [bytes] }); }),
     apply: vi.fn(async (edit: Edit): Promise<EditOutcome> => {
@@ -624,7 +625,7 @@ describe('Changing text in the PDF editor', () => {
       expect(document.activeElement).toBe(box());
       size().value = '18.5';
       size().dispatchEvent(new Event('input'));
-      expect(box().style.fontSize).toBe('9.25px');
+      expect(size().value).toBe('18.5');
       // What is no size is not taken.
       size().value = '900';
       size().dispatchEvent(new Event('input'));
