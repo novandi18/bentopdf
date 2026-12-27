@@ -1,8 +1,5 @@
 # BentoPDF
 
-![Docker Pulls](https://img.shields.io/docker/pulls/bentopdf/bentopdf)
-[![Ko-fi](https://img.shields.io/badge/Buy%20me%20a%20Coffee-yellow?logo=kofi&style=flat-square)](https://ko-fi.com/alio0)
-
 **BentoPDF** is a powerful, privacy-first, client-side PDF toolkit that allows you to manipulate, edit, merge, and process PDF files directly in your browser. No server-side processing is required, ensuring your files remain secure and private.
 
 ---
@@ -309,7 +306,3 @@ BentoPDF wouldn’t be possible without the amazing open-source tools and librar
 - **[Fontsource](https://fontsource.org/)** – For self-hosted open-source fonts.  
 
 Your work inspires and empowers developers everywhere. Thank you for making open-source amazing!
-
-## 📜 License
-
-This project is licensed under the **Apache 2.0**. See the [LICENSE](https://github.com/alam00000/bentopdf/blob/main/LICENSE) file for details.
