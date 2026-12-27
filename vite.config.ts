@@ -7,7 +7,11 @@ import { readFileSync } from 'fs';
 
 // The program that runs the models of the AI text recognition. Its files are in a
 // folder with its version, see scripts/prepare-engines.mjs.
-const { version: ortVersion } = JSON.parse(readFileSync(resolve(__dirname, 'node_modules/onnxruntime-web/package.json'), 'utf8'));
+const versionOf = (name: string): string => JSON.parse(readFileSync(resolve(__dirname, 'node_modules', name, 'package.json'), 'utf8')).version;
+const ortVersion = versionOf('onnxruntime-web');
+// The folder of the editor's fonts, as scripts/prepare-engines.mjs names it.
+const fontGroups: Record<string, { package: string }> = JSON.parse(readFileSync(resolve(__dirname, 'src/js/config/editor-fonts.json'), 'utf8'));
+const fontsVersion = [...new Set(Object.values(fontGroups).map(group => versionOf(group.package)))].join('-');
 
 /**
  * PaddleOCR.js comes with a worker of its own, 11 MB, which is not used: the one of
@@ -101,8 +105,15 @@ export default defineConfig({
             options: { cacheName: 'ocr-engine', expiration: { maxEntries: 4 } },
           },
           {
-            // Fallback fonts and stamps of the PDF editor, and the logos on the home page.
-            urlPattern: /^https:\/\/(cdn\.jsdelivr\.net\/npm\/@embedpdf|mkt-cf\.pdffiller\.com)\//,
+            // The stamps of the PDF editor, and its fonts for text whose font is not
+            // in the PDF. Up to 60 MB that few PDFs need, so saved when they are used.
+            urlPattern: ({ url, sameOrigin }) => sameOrigin && /\/pdf-(fonts|stamps)\//.test(url.pathname),
+            handler: 'CacheFirst',
+            options: { cacheName: 'editor-assets', expiration: { maxEntries: 40 } },
+          },
+          {
+            // The logos on the home page.
+            urlPattern: /^https:\/\/mkt-cf\.pdffiller\.com\//,
             handler: 'StaleWhileRevalidate',
             options: { cacheName: 'external-assets' },
           },
@@ -118,6 +129,11 @@ export default defineConfig({
     // OCR_AI_MODELS=latin,chinese. Read by src/js/ocr/engines/paddle-models.ts.
     'import.meta.env.OCR_AI_MODELS': JSON.stringify(process.env.OCR_AI_MODELS ?? ''),
     'import.meta.env.ORT_VERSION': JSON.stringify(ortVersion),
+    // The fonts of the PDF editor, for example EDITOR_FONTS=latin. Read by
+    // src/js/config/editor-fonts.ts, and by scripts/prepare-engines.mjs.
+    'import.meta.env.EDITOR_FONTS': JSON.stringify(process.env.EDITOR_FONTS ?? ''),
+    'import.meta.env.EDITOR_FONTS_VERSION': JSON.stringify(fontsVersion),
+    'import.meta.env.EDITOR_STAMPS_VERSION': JSON.stringify(versionOf('@embedpdf/default-stamps')),
   },
   // The worker of the AI text recognition loads its engine in parts.
   worker: { format: 'es', plugins: () => [withoutUnusedWorker()] },
@@ -135,7 +151,7 @@ export default defineConfig({
   optimizeDeps: {
     // Listed because Vite would otherwise find these lazily imported
     // packages only on first use, and reload the page in the middle of the work.
-    include: ['@matbee/libreoffice-converter/browser', '@embedpdf/snippet', '@paddleocr/paddleocr-js', 'onnxruntime-web'],
+    include: ['@matbee/libreoffice-converter/browser', '@embedpdf/snippet', '@embedpdf/pdfium', '@paddleocr/paddleocr-js', 'onnxruntime-web'],
     // Optimizing it would separate it from its worker and WebAssembly files.
     exclude: ['@mssio/qpdf-wasm'],
   },
@@ -144,8 +160,6 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, 'index.html'),
         about: resolve(__dirname, 'about.html'),
-        contact: resolve(__dirname, 'contact.html'),
-        faq: resolve(__dirname, 'faq.html'),
         privacy: resolve(__dirname, 'privacy.html'),
         terms: resolve(__dirname, 'terms.html'),
       },

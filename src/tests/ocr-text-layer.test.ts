@@ -3,7 +3,8 @@ import { degrees, PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from '
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import * as pdfjsWorker from 'pdfjs-dist/legacy/build/pdf.worker.mjs';
 import {
-  applyTextLayer, hasTextLayer, loadPdf, ProtectedPdfError, removeTextLayer, removeTextLayers, writeTextLayer,
+  applyTextLayer, hasTextLayer, loadPdf, ProtectedPdfError, readStoredPages, readStoredResult, removeTextLayer,
+  removeTextLayers, writeTextLayer,
 } from '@/js/ocr/text-layer';
 import type { Matrix, OcrLine, OcrPage, OcrResult } from '@/js/ocr/types';
 
@@ -435,6 +436,130 @@ describe('OCR text layer', () => {
         .filter((object): object is PDFRawStream => object instanceof PDFRawStream && object.dict.has(PDFName.of('BentoPdfOcr')));
       expect(layers).toHaveLength(1);
       expect(String(layers[0].dict.get(PDFName.of('Filter')))).toBe('/FlateDecode');
+    });
+  });
+
+  describe('words that are kept in the PDF', () => {
+    const BY = { engine: 'paddle' as const, languages: ['eng', 'deu'] };
+    const WORDS = PDFName.of('BentoPdfOcrData');
+    /** The streams in a document that hold the words of a page. */
+    const wordStreams = (doc: PDFDocument) => {
+      const refs = doc.context.enumerateIndirectObjects().map(([, object]) => object)
+        .filter((object): object is PDFRawStream => object instanceof PDFRawStream && object.dict.has(WORDS))
+        .map((layer) => layer.dict.get(WORDS));
+      return refs.filter((ref) => doc.context.lookup(ref));
+    };
+    const uncertain = (): OcrPage => {
+      const page = ocrPage(0, [line(200, 'Hello', 'wor1d'), line(300, 'Größe', '世界')], { view: [0, 0, WIDTH, HEIGHT], rotation: 0 });
+      page.lines[0].words[1].confidence = 41;
+      page.lines[1].words[0].corrected = true;
+      return page;
+    };
+
+    it('should give back what was recognized after the file was saved and opened again', async () => {
+      const applied = await applyTextLayer(await save(await newPdf(3)), { ...result(uncertain(), ocrPage(2, [line(200, 'Third')])), ...BY }, { fixOrientation: false });
+
+      const stored = await readStoredResult(applied.bytes);
+      expect(stored).toEqual({ ...BY, failed: [], pages: applied.pages });
+      expect(stored.pages[0].lines[0].words[1].confidence).toBe(41);
+      expect(stored.pages[0].lines[1].words[0].corrected).toBe(true);
+    });
+
+    it('should give nothing for a PDF without recognized text, or with text whose words were not kept', async () => {
+      expect(await readStoredResult(await save(await newPdf()))).toBeNull();
+
+      const doc = await newPdf();
+      writeTextLayer(doc, uncertain());
+      expect(await readStoredResult(await save(doc))).toBeNull();
+      expect(wordStreams(await loadPdf(await save(doc)))).toHaveLength(0);
+    });
+
+    it('should name all languages, and the engine of the first page', async () => {
+      const doc = await newPdf(2);
+      writeTextLayer(doc, ocrPage(0, [line(200, 'One')]), { engine: 'tesseract', languages: ['eng'] });
+      writeTextLayer(doc, ocrPage(1, [line(200, 'Zwei')]), { engine: 'paddle', languages: ['deu', 'eng'] });
+
+      expect(await readStoredResult(await save(doc))).toMatchObject({ engine: 'tesseract', languages: ['eng', 'deu'] });
+    });
+
+    it('should keep the words of a page with the page when pages are moved or removed', async () => {
+      const applied = await applyTextLayer(await save(await newPdf(3)), result(ocrPage(0, [line(200, 'First')]), ocrPage(2, [line(200, 'Third')])), { fixOrientation: false });
+      const doc = await loadPdf(applied.bytes);
+      doc.removePage(0);
+
+      const stored = readStoredPages(await loadPdf(await save(doc)));
+      expect(stored.map(({ page }) => [page.pageIndex, page.lines[0].words[0].text])).toEqual([[1, 'Third']]);
+    });
+
+    it('should replace the words when the text of a page is written again', async () => {
+      const first = await applyTextLayer(await save(await newPdf()), result(ocrPage(0, [line(200, 'Helo')])), { fixOrientation: false });
+      const corrected = ocrPage(0, [line(200, 'Hello')]);
+      corrected.lines[0].words[0].corrected = true;
+      const second = await applyTextLayer(first.bytes, result(corrected), { fixOrientation: false });
+
+      expect((await readStoredResult(second.bytes)).pages[0].lines[0].words[0]).toMatchObject({ text: 'Hello', corrected: true });
+      // The words of the first time are no longer in the file.
+      expect(wordStreams(await loadPdf(second.bytes))).toHaveLength(1);
+      expect(second.bytes.length).toBeLessThan(first.bytes.length + 200);
+    });
+
+    it('should remove the words with the text', async () => {
+      const applied = await applyTextLayer(await save(await newPdf()), result(uncertain()), { fixOrientation: false });
+      const cleaned = await removeTextLayers(applied.bytes);
+
+      expect(await readStoredResult(cleaned)).toBeNull();
+      expect(new TextDecoder('latin1').decode(cleaned)).not.toContain('BentoPdfOcrData');
+    });
+
+    it('should remove the words when the text is emptied, where its place in the page cannot be found', async () => {
+      const applied = await applyTextLayer(await save(await newPdf()), result(uncertain()), { fixOrientation: false });
+      const doc = await loadPdf(applied.bytes);
+      // As another program leaves it that merges the parts of the content of a page.
+      const contents = doc.getPage(0).node.Contents() as PDFArray;
+      doc.context.assign(contents.get(contents.size() - 1) as any, doc.context.flateStream('q Q'));
+
+      expect(removeTextLayer(doc, 0)).toBe(true);
+      const cleaned = await loadPdf(await save(doc));
+      expect(readStoredPages(cleaned)).toEqual([]);
+      expect(wordStreams(cleaned)).toHaveLength(0);
+    });
+
+    it('should not trust words whose text another program changed', async () => {
+      const applied = await applyTextLayer(await save(await newPdf(2)), result(ocrPage(0, [line(200, 'One')]), ocrPage(1, [line(200, 'Two')])), { fixOrientation: false });
+      const doc = await loadPdf(applied.bytes);
+      const [layer] = doc.context.enumerateIndirectObjects()
+        .filter(([, object]) => object instanceof PDFRawStream && object.dict.has(WORDS));
+      const changed = doc.context.flateStream('BT /F1 10 Tf <0041> Tj ET', { BentoPdfOcr: 1 });
+      changed.dict.set(WORDS, (layer[1] as PDFRawStream).dict.get(WORDS));
+      doc.context.assign(layer[0], changed);
+
+      expect(readStoredPages(await loadPdf(await save(doc))).map(({ page }) => page.pageIndex)).toEqual([1]);
+    });
+
+    it('should ignore words that are damaged', async () => {
+      const applied = await applyTextLayer(await save(await newPdf()), result(uncertain()), { fixOrientation: false });
+      const doc = await loadPdf(applied.bytes);
+      const [layer] = doc.context.enumerateIndirectObjects().map(([, object]) => object)
+        .filter((object): object is PDFRawStream => object instanceof PDFRawStream && object.dict.has(WORDS));
+      doc.context.assign(layer.dict.get(WORDS) as any, doc.context.stream('not packed', { Filter: 'FlateDecode' }));
+      expect(readStoredPages(await loadPdf(await save(doc)))).toEqual([]);
+
+      doc.context.assign(layer.dict.get(WORDS) as any, doc.context.flateStream('{"v":99}'));
+      expect(readStoredPages(await loadPdf(await save(doc)))).toEqual([]);
+    });
+
+    it('should keep the words of a page that was stored upright as they are on the page then', async () => {
+      const doc = await newPdf();
+      doc.getPage(0).setRotation(degrees(180));
+      const turned: Matrix = [-0.5, 0, 0, 0.5, WIDTH, 0];
+      const applied = await applyTextLayer(await save(doc), result(ocrPage(0, [line(200, 'Hello', 'world')], { imageToPdf: turned, view: [0, 0, WIDTH, HEIGHT], rotation: 180 })), { fixOrientation: false });
+
+      const stored = await readStoredResult(applied.bytes);
+      expect(stored.pages[0].rotation).toBe(0);
+      // Written again from the stored words, the text is at the same place.
+      const again = await applyTextLayer(applied.bytes, stored, { fixOrientation: false });
+      expect(again.skipped).toEqual([]);
+      expect((await read(again.bytes)).runs[0].transform).toEqual((await read(applied.bytes)).runs[0].transform);
     });
   });
 });

@@ -1,11 +1,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { EditorSession } from '@/js/logic/pdf-editor';
-import { setupEditorOcr } from '@/js/logic/pdf-editor-ocr';
+import { askPassword, setupEditorOcr } from '@/js/logic/pdf-editor-ocr';
+import { protectLike, unlockPdf } from '@/js/utils/qpdf';
 import {
-  analyzeDocument, applyTextLayer, recognizeDocument, recognizeImage, removeTextLayers,
+  analyzeDocument, applyTextLayer, inspectPdf, ProtectedPdfError, readStoredResult, recognizeDocument, recognizeImage,
+  removeTextLayers,
 } from '@/js/ocr/pipeline';
 import type { RecognizeHooks } from '@/js/ocr/pipeline';
+import { forget, forgetOld } from '@/js/ocr/checkpoint';
 import { mountReview } from '@/js/ocr/review';
+import { suggestLanguages } from '@/js/ocr/suggest';
+import { setupTextEditing, type TextEditHost } from '@/js/logic/pdf-editor-text';
 import type { OcrPage, OcrResult, PageInfo, PageKind } from '@/js/ocr/types';
 import { showAlert, toolTemplates } from '@/js/ui';
 import { downloadFile } from '@/js/utils/helpers';
@@ -17,6 +22,8 @@ vi.mock('@/js/utils/helpers', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/js/utils/helpers')>()),
   downloadFile: vi.fn(),
 }));
+// Changing the text has tests of its own. Here it only has to be set up.
+vi.mock('@/js/logic/pdf-editor-text', () => ({ setupTextEditing: vi.fn() }));
 // The real ones need pdf.js, which draws the pages.
 vi.mock('@/js/ocr/pipeline', async () => ({
   analyzeDocument: vi.fn(),
@@ -24,10 +31,24 @@ vi.mock('@/js/ocr/pipeline', async () => ({
   recognizeImage: vi.fn(),
   applyTextLayer: vi.fn(),
   removeTextLayers: vi.fn(),
+  readStoredResult: vi.fn(),
+  inspectPdf: vi.fn(),
+  ProtectedPdfError: (await import('@/js/ocr/text-layer')).ProtectedPdfError,
+  SIGNED_WARNING: 'This PDF is digitally signed. Changing it makes the signature invalid.',
   isAbortError: (e: Error) => e?.name === 'AbortError',
   selectPages: (await import('@/js/ocr/pages')).selectPages,
 }));
 vi.mock('@/js/ocr/review', () => ({ mountReview: vi.fn(() => ({ destroy: vi.fn() })) }));
+// The real one keeps what was read in the browser.
+vi.mock('@/js/ocr/checkpoint', () => ({ forget: vi.fn(), forgetOld: vi.fn() }));
+// The real one reads pages with the engines.
+vi.mock('@/js/ocr/suggest', () => ({ suggestLanguages: vi.fn(async () => null) }));
+// The real one is tried on real PDFs in qpdf-protection.test.ts.
+vi.mock('@/js/utils/qpdf', async (importOriginal) => ({
+  QpdfFailure: (await importOriginal<typeof import('@/js/utils/qpdf')>()).QpdfFailure,
+  unlockPdf: vi.fn(),
+  protectLike: vi.fn(),
+}));
 
 // -------------------- HELPERS --------------------
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -54,10 +75,24 @@ function page(pageIndex: number, text = 'Hello world', confidence = 95): OcrPage
   return { pageIndex, width: 1000, height: 1400, imageToPdf: [1, 0, 0, 1, 0, 0], lines: [line], orientation: 0, skew: 0 };
 }
 
+/** A page with a heading and under it a table of two rows and two columns. */
+function withTable(pageIndex: number): OcrPage {
+  const { lines: [line], ...rest } = page(pageIndex, 'Prices');
+  const cell = (text: string, row: number, column: number) => ({ ...page(pageIndex, text).lines[0], cell: { table: 0, row, column } });
+  return {
+    ...rest,
+    lines: [line, cell('Item', 0, 0), cell('Price', 0, 1), cell('Paper', 1, 0), cell('12.50', 1, 1)],
+    tables: [{ box: { x0: 10, y0: 50, x1: 400, y1: 120 }, rows: 2, columns: 2 }],
+  };
+}
+
 const recognized = (...pages: OcrPage[]): OcrResult => ({ engine: 'tesseract', languages: ['eng'], pages, failed: [] });
 
 let controller: AbortController;
-let session: EditorSession & { [name in 'getBytes' | 'replaceDocument' | 'captureArea']: ReturnType<typeof vi.fn> };
+let session: EditorSession & { [name in 'getBytes' | 'replaceDocument' | 'captureArea' | 'showPage' | 'addButtons' | 'onPage']: ReturnType<typeof vi.fn> };
+/** Tells the code that the editor shows another page, counted from 0. */
+const turnTo = (page: number) => session.onPage.mock.calls[0][0](page);
+const pageList = () => Array.from(byId('editor-ocr-page-list').children, item => item.textContent);
 
 /** Opens the editor with a file, and waits until its pages were looked at. */
 async function open(infos = INFOS) {
@@ -101,11 +136,18 @@ describe('Text recognition in the PDF editor', () => {
       getBytes: vi.fn(async () => IN_EDITOR),
       replaceDocument: vi.fn(async () => {}),
       captureArea: vi.fn(async () => new Blob(['png'])),
+      currentPage: vi.fn(async () => 0),
+      showPage: vi.fn(async () => {}),
+      addButtons: vi.fn(async () => {}),
+      onPage: vi.fn(() => () => {}),
+      engine: new ArrayBuffer(8),
     };
     vi.mocked(recognizeDocument).mockResolvedValue(recognized(page(0), page(2)));
     vi.mocked(applyTextLayer).mockImplementation(async (_, result) => ({ bytes: WITH_TEXT, written: [0, 2], skipped: [], pages: result.pages }));
     vi.mocked(removeTextLayers).mockResolvedValue(new Uint8Array([4]));
     vi.mocked(recognizeImage).mockResolvedValue(page(0, 'Text of the area'));
+    vi.mocked(readStoredResult).mockResolvedValue(null);
+    vi.mocked(inspectPdf).mockReturnValue({ isSigned: false, isEncrypted: false });
   });
 
   afterEach(() => {
@@ -121,6 +163,44 @@ describe('Text recognition in the PDF editor', () => {
     expect(isShown('editor-ocr-cancel')).toBe(false);
     expect(isShown('editor-ocr-export')).toBe(false);
     expect(isShown('editor-ocr-undo')).toBe(false);
+  });
+
+  it('should look for the languages of the scans when the settings are opened', async () => {
+    vi.mocked(suggestLanguages).mockResolvedValue({ scripts: [{ name: 'Latin alphabet', languages: ['eng', 'ind'], language: 'ind' }] });
+    await open();
+    // Not before someone wants text recognized.
+    expect(suggestLanguages).not.toHaveBeenCalled();
+
+    byId('editor-ocr-start').click();
+    const box = document.querySelector<HTMLElement>('#editor-ocr-dialog [data-ocr="suggestion"]');
+    await vi.waitFor(() => expect(box.hidden).toBe(false));
+    const [bytes, pages] = vi.mocked(suggestLanguages).mock.calls[0];
+    expect(bytes).toBe(IN_EDITOR);
+    expect(pages).toEqual(INFOS.filter(({ kind }) => kind === 'scanned').map(({ pageIndex }) => pageIndex));
+    expect(box.textContent).toContain('The text looks like Indonesian.');
+
+    byId('editor-ocr-close').click();
+    expect(box.hidden).toBe(true);
+  });
+
+  it('should stop looking for the languages when the settings are closed, and when the editor is', async () => {
+    const signals: AbortSignal[] = [];
+    // The look takes longer than someone needs to choose a language.
+    vi.mocked(suggestLanguages).mockImplementation((_, __, { signal }) => {
+      signals.push(signal);
+      return new Promise(() => {});
+    });
+    await open();
+    byId('editor-ocr-start').click();
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    expect(signals[0].aborted).toBe(false);
+    byId('editor-ocr-close').click();
+    expect(signals[0].aborted).toBe(true);
+
+    byId('editor-ocr-start').click();
+    await vi.waitFor(() => expect(signals).toHaveLength(2));
+    controller.abort();
+    expect(signals[1].aborted).toBe(true);
   });
 
   it('should not suggest to recognize a file that has no scans', async () => {
@@ -228,6 +308,99 @@ describe('Text recognition in the PDF editor', () => {
     expect(isShown('editor-ocr-cancel')).toBe(false);
   });
 
+  describe('when the work is stopped after pages were read', () => {
+    /** Reads these pages, and then waits until it is stopped. */
+    const readOnly = (...pages: OcrPage[]) => vi.mocked(recognizeDocument).mockImplementation((_, __, hooks) => {
+      pages.forEach(read => hooks.onPage(read));
+      return new Promise((_, reject) => hooks.signal.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError'))));
+    });
+
+    async function stop() {
+      await open();
+      await recognize();
+      byId('editor-ocr-cancel').click();
+      await tick();
+    }
+
+    it('should keep what is read to go on with the work later, until the text is in the PDF', async () => {
+      await open();
+      // What nobody went on with is forgotten when a file is opened.
+      expect(forgetOld).toHaveBeenCalledTimes(1);
+      await recognize();
+      expect(vi.mocked(recognizeDocument).mock.calls[0][2].resume).toBe(true);
+      expect(forget).toHaveBeenCalledWith(vi.mocked(applyTextLayer).mock.calls[0][1].pages);
+      expect(isShown('editor-ocr-partial')).toBe(false);
+    });
+
+    it('should offer to add the text of the pages that were read', async () => {
+      readOnly(page(2, 'Last page'));
+      await stop();
+      expect(status()).toBe('Stopped after 1 of 2 pages. What was read is kept on this device: start again to go on from there.');
+      expect(isShown('editor-ocr-partial')).toBe(true);
+      expect(byId('editor-ocr-partial').textContent).toBe('Add the Text of 1 Page');
+      expect(session.replaceDocument).not.toHaveBeenCalled();
+      expect(forget).not.toHaveBeenCalled();
+
+      byId('editor-ocr-partial').click();
+      await tick();
+      const [bytes, result, options] = vi.mocked(applyTextLayer).mock.calls[0];
+      expect(bytes).toBe(IN_EDITOR);
+      expect(result).toMatchObject({ engine: 'tesseract', languages: ['eng'], failed: [] });
+      expect(result.pages.map(({ pageIndex }) => pageIndex)).toEqual([2]);
+      expect(options).toEqual({ fixOrientation: true });
+      expect(session.replaceDocument).toHaveBeenCalledWith(WITH_TEXT);
+      expect(forget).toHaveBeenCalledWith(result.pages);
+      expect(status()).toBe('Found 2 words on 1 page. The text is now part of the PDF: it can be searched, selected and copied. 1 page was not read.');
+      // Offered once.
+      expect(isShown('editor-ocr-partial')).toBe(false);
+      expect(isShown('editor-ocr-export')).toBe(true);
+    });
+
+    it('should add the pages in their order, however they were read', async () => {
+      readOnly(page(2), page(0));
+      await stop();
+      expect(byId('editor-ocr-partial').textContent).toBe('Add the Text of 2 Pages');
+      byId('editor-ocr-partial').click();
+      await tick();
+      expect(vi.mocked(applyTextLayer).mock.calls[0][1].pages.map(({ pageIndex }) => pageIndex)).toEqual([0, 2]);
+      expect(status()).toBe('Found 4 words on 2 pages. The text is now part of the PDF: it can be searched, selected and copied.');
+    });
+
+    it('should remove what was read from the device when that is chosen', async () => {
+      readOnly(page(2), page(0));
+      await stop();
+      expect(isShown('editor-ocr-discard')).toBe(true);
+      byId('editor-ocr-discard').click();
+
+      const [pages] = vi.mocked(forget).mock.calls[0];
+      expect(pages.map(({ pageIndex }) => pageIndex)).toEqual([0, 2]);
+      expect(status()).toBe('What was read is removed from this device.');
+      expect(isShown('editor-ocr-partial')).toBe(false);
+      expect(isShown('editor-ocr-discard')).toBe(false);
+      expect(applyTextLayer).not.toHaveBeenCalled();
+    });
+
+    it('should take the offer back when other work starts', async () => {
+      readOnly(page(0));
+      await stop();
+      expect(isShown('editor-ocr-partial')).toBe(true);
+
+      vi.mocked(recognizeDocument).mockResolvedValue(recognized(page(0), page(2)));
+      await recognize();
+      expect(isShown('editor-ocr-partial')).toBe(false);
+      expect(vi.mocked(applyTextLayer).mock.calls[0][1].pages).toHaveLength(2);
+    });
+
+    it('should offer nothing when the editor is closed', async () => {
+      readOnly(page(0));
+      await open();
+      await recognize();
+      controller.abort();
+      await tick();
+      expect(isShown('editor-ocr-partial')).toBe(false);
+    });
+  });
+
   it('should stop when the editor is closed, and show nothing more', async () => {
     let signal: AbortSignal;
     vi.mocked(recognizeDocument).mockImplementation((_, __, hooks) => {
@@ -270,6 +443,7 @@ describe('Text recognition in the PDF editor', () => {
 
     byId<HTMLSelectElement>('editor-ocr-format').value = 'txt';
     byId('editor-ocr-download').click();
+    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalled());
     const [blob, name] = vi.mocked(downloadFile).mock.calls[0];
     expect(name).toBe('Report.txt');
     expect(await readText(blob)).toBe('Hello world\n\nRead again\n\nNew page');
@@ -314,6 +488,308 @@ describe('Text recognition in the PDF editor', () => {
 
     expect(applyTextLayer).toHaveBeenCalledTimes(1);
     expect(session.replaceDocument).toHaveBeenCalledTimes(1);
+  });
+
+  describe('with a PDF that was recognized at an earlier time', () => {
+    const BEFORE = [info(0, 'recognized', true), info(1, 'text')];
+
+    it('should let its words be checked, exported and removed again', async () => {
+      vi.mocked(readStoredResult).mockResolvedValue(recognized(page(0, 'He11o world', 40)));
+      await open(BEFORE);
+      await vi.waitFor(() => expect(isShown('editor-ocr-review')).toBe(true));
+
+      expect(readStoredResult).toHaveBeenCalledWith(OPENED);
+      expect(isShown('editor-ocr-export')).toBe(true);
+      expect(isShown('editor-ocr-undo')).toBe(true);
+      byId<HTMLSelectElement>('editor-ocr-format').value = 'txt';
+      byId('editor-ocr-download').click();
+      await vi.waitFor(() => expect(downloadFile).toHaveBeenCalled());
+      expect(await readText(vi.mocked(downloadFile).mock.calls[0][0])).toBe('He11o world');
+    });
+
+    it('should not look for words in a PDF that has no text of this app', async () => {
+      await open([info(0, 'recognized'), info(1, 'scanned')]);
+      await tick();
+      expect(readStoredResult).not.toHaveBeenCalled();
+      expect(isShown('editor-ocr-undo')).toBe(false);
+    });
+
+    it('should still let the text be removed when its words were not kept', async () => {
+      await open(BEFORE);
+      await vi.waitFor(() => expect(isShown('editor-ocr-undo')).toBe(true));
+      expect(isShown('editor-ocr-export')).toBe(false);
+      expect(isShown('editor-ocr-review')).toBe(false);
+
+      // Without the text, the pages are the scans that they were.
+      vi.mocked(analyzeDocument).mockResolvedValue(INFOS);
+      byId('editor-ocr-undo').click();
+      await tick();
+      expect(removeTextLayers).toHaveBeenCalledWith(IN_EDITOR);
+      expect(isShown('editor-ocr-undo')).toBe(false);
+    });
+
+    it('should keep what is recognized now when that is ready first', async () => {
+      let finish: (result: OcrResult) => void;
+      vi.mocked(readStoredResult).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+      await open(BEFORE);
+      vi.mocked(analyzeDocument).mockResolvedValue([info(0, 'scanned')]);
+      vi.mocked(recognizeDocument).mockResolvedValue(recognized(page(0, 'Read now')));
+      await recognize();
+      finish(recognized(page(0, 'Read before')));
+      await tick();
+
+      byId<HTMLSelectElement>('editor-ocr-format').value = 'txt';
+      byId('editor-ocr-download').click();
+      await vi.waitFor(() => expect(downloadFile).toHaveBeenCalled());
+      expect(await readText(vi.mocked(downloadFile).mock.calls[0][0])).toBe('Read now');
+    });
+  });
+
+  describe('with a PDF that is protected', () => {
+    beforeEach(() => vi.mocked(inspectPdf).mockReturnValue({ isSigned: false, isEncrypted: true }));
+
+    it('should say so at once, where it would otherwise tell about the scans', async () => {
+      setupEditorOcr(session);
+      await vi.waitFor(() => expect(status()).toContain('This PDF is protected.'));
+      expect(analyzeDocument).not.toHaveBeenCalled();
+      expect(showAlert).not.toHaveBeenCalled();
+    });
+
+    it('should explain it before anything is recognized', async () => {
+      setupEditorOcr(session);
+      await vi.waitFor(() => expect(status()).toContain('This PDF is protected.'));
+      byId('editor-ocr-start').click();
+      await vi.waitFor(() => expect(showAlert).toHaveBeenCalledWith('Protected PDF', expect.stringContaining('Decrypt tool')));
+      expect(dialog('editor-ocr-dialog').open).toBe(false);
+      expect(recognizeDocument).not.toHaveBeenCalled();
+    });
+
+    it('should be an error of its own kind', () => {
+      expect(new ProtectedPdfError().name).toBe('ProtectedPdfError');
+    });
+  });
+
+  describe('with a PDF that is protected, and its password', () => {
+    const LOCKED = new TextEncoder().encode('%PDF-1.7 trailer << /Encrypt 5 0 R >>');
+    const UNLOCKED = new Uint8Array([7]);
+    const LOCKED_AGAIN = new Uint8Array([8]);
+    const typePassword = async (password: string) => {
+      await vi.waitFor(() => expect(dialog('editor-password-dialog').open).toBe(true));
+      byId<HTMLInputElement>('editor-password').value = password;
+      byId('editor-password-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    };
+
+    beforeEach(() => {
+      // The file as it was opened cannot be read. Without its protection, it can.
+      vi.mocked(inspectPdf).mockImplementation(bytes => ({ isSigned: false, isEncrypted: bytes !== UNLOCKED }));
+      session.getBytes.mockResolvedValue(LOCKED);
+      vi.mocked(unlockPdf).mockImplementation(async (_, password) => {
+        if (password !== 'owner') throw new (await import('@/js/utils/qpdf')).QpdfFailure('password', 'wrong');
+        return { pdf: UNLOCKED as Uint8Array<ArrayBuffer>, isOwner: true, mayModify: true };
+      });
+      vi.mocked(protectLike).mockResolvedValue(LOCKED_AGAIN as Uint8Array<ArrayBuffer>);
+      vi.mocked(analyzeDocument).mockResolvedValue(INFOS);
+    });
+
+    it('should say that the password will be asked for', async () => {
+      setupEditorOcr(session);
+      await vi.waitFor(() => expect(status()).toBe('This PDF is protected. To recognize or change its text, you are asked for its password.'));
+      expect(dialog('editor-password-dialog').open).toBe(false);
+    });
+
+    it('should ask for it when the text is to be recognized, and look at the pages without the protection', async () => {
+      setupEditorOcr(session);
+      await vi.waitFor(() => expect(status()).toContain('This PDF is protected.'));
+      byId('editor-ocr-start').click();
+      await typePassword('owner');
+
+      await vi.waitFor(() => expect(analyzeDocument).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(analyzeDocument).mock.calls[0][0]).toBe(UNLOCKED);
+      expect(dialog('editor-password-dialog').open).toBe(false);
+      expect(dialog('editor-ocr-dialog').open).toBe(true);
+      expect(byId<HTMLInputElement>('editor-password').value).toBe('');
+      expect(showAlert).not.toHaveBeenCalled();
+    });
+
+    it('should ask again when the password is wrong', async () => {
+      setupEditorOcr(session);
+      byId('editor-ocr-start').click();
+      await typePassword('guess');
+      await vi.waitFor(() => expect(byId('editor-password-text').textContent).toBe('That is not a password of this PDF. Please try again.'));
+      await typePassword('owner');
+      await vi.waitFor(() => expect(analyzeDocument).toHaveBeenCalledTimes(1));
+    });
+
+    it('should close the settings, and call nothing an error, when no password is given', async () => {
+      setupEditorOcr(session);
+      byId('editor-ocr-start').click();
+      await vi.waitFor(() => expect(dialog('editor-password-dialog').open).toBe(true));
+      byId('editor-password-no').click();
+      await vi.waitFor(() => expect(dialog('editor-ocr-dialog').open).toBe(false));
+      expect(showAlert).not.toHaveBeenCalled();
+      expect(analyzeDocument).not.toHaveBeenCalled();
+    });
+
+    it('should write the recognized text into the PDF, and protect the PDF as it was', async () => {
+      setupEditorOcr(session);
+      byId('editor-ocr-start').click();
+      await typePassword('owner');
+      await vi.waitFor(() => expect(analyzeDocument).toHaveBeenCalledTimes(1));
+      await tick();
+      const english = document.querySelector<HTMLInputElement>('#editor-ocr-dialog .lang-checkbox[value="eng"]');
+      english.checked = true;
+      english.dispatchEvent(new Event('change', { bubbles: true }));
+      byId('editor-ocr-run').click();
+      await vi.waitFor(() => expect(session.replaceDocument).toHaveBeenCalled());
+
+      expect(vi.mocked(recognizeDocument).mock.calls[0][0]).toBe(UNLOCKED);
+      expect(vi.mocked(applyTextLayer).mock.calls[0][0]).toBe(UNLOCKED);
+      expect(protectLike).toHaveBeenCalledWith(WITH_TEXT, LOCKED, 'owner');
+      expect(session.replaceDocument).toHaveBeenCalledWith(LOCKED_AGAIN, undefined, 'owner');
+      // Asked once.
+      expect(dialog('editor-password-dialog').open).toBe(false);
+    });
+
+    it('should know the words of an earlier time once the PDF can be read', async () => {
+      vi.mocked(analyzeDocument).mockResolvedValue([info(0, 'recognized', true)]);
+      vi.mocked(readStoredResult).mockResolvedValue(recognized(page(0)));
+      setupEditorOcr(session);
+      await vi.waitFor(() => expect(status()).toContain('This PDF is protected.'));
+      expect(readStoredResult).not.toHaveBeenCalled();
+
+      byId('editor-ocr-start').click();
+      await typePassword('owner');
+      await vi.waitFor(() => expect(readStoredResult).toHaveBeenCalledWith(UNLOCKED));
+      byId('editor-ocr-close').click();
+      await vi.waitFor(() => expect(isShown('editor-ocr-export')).toBe(true));
+    });
+  });
+
+  describe('the question for the password of a PDF', () => {
+    const answer = (password: string) => {
+      byId<HTMLInputElement>('editor-password').value = password;
+      byId('editor-password-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    };
+
+    it('should say why it is asked, and give what was typed', async () => {
+      const asked = askPassword('Enter the password.', controller.signal);
+      expect(dialog('editor-password-dialog').open).toBe(true);
+      expect(byId('editor-password-text').textContent).toBe('Enter the password.');
+      answer('open sesame');
+      expect(await asked).toBe('open sesame');
+      expect(dialog('editor-password-dialog').open).toBe(false);
+      // Not kept where the page can be read.
+      expect(byId<HTMLInputElement>('editor-password').value).toBe('');
+    });
+
+    it('should take an empty password for a password', async () => {
+      const asked = askPassword('Enter the password.', controller.signal);
+      answer('');
+      expect(await asked).toBe('');
+    });
+
+    it.each([
+      ['Cancel is pressed', () => byId('editor-password-no').click()],
+      ['it is closed with the Escape key', () => dialog('editor-password-dialog').close()],
+      ['the editor is closed', () => controller.abort()],
+    ])('should give nothing when %s', async (_, close) => {
+      const asked = askPassword('Enter the password.', controller.signal);
+      byId<HTMLInputElement>('editor-password').value = 'half typed';
+      close();
+      expect(await asked).toBeNull();
+      expect(dialog('editor-password-dialog').open).toBe(false);
+    });
+
+    it('should start empty the second time', async () => {
+      const first = askPassword('Enter the password.', controller.signal);
+      answer('guess');
+      await first;
+      const second = askPassword('Try again.', controller.signal);
+      expect(byId<HTMLInputElement>('editor-password').value).toBe('');
+      expect(byId('editor-password-text').textContent).toBe('Try again.');
+      answer('owner');
+      expect(await second).toBe('owner');
+    });
+  });
+
+  describe('with a PDF that is digitally signed', () => {
+    const confirmText = () => byId('editor-confirm-text').textContent;
+    beforeEach(() => vi.mocked(inspectPdf).mockReturnValue({ isSigned: true, isEncrypted: false }));
+
+    it('should warn in the settings that the signature will be invalid', async () => {
+      await open();
+      byId('editor-ocr-start').click();
+      await vi.waitFor(() => expect(analyzeDocument).toHaveBeenCalledTimes(2));
+      await tick();
+      expect(document.querySelector('#editor-ocr-dialog [data-ocr="warning"]').textContent)
+        .toBe('This PDF is digitally signed. Changing it makes the signature invalid.');
+    });
+
+    it('should show no warning for a PDF that is not signed', async () => {
+      vi.mocked(inspectPdf).mockReturnValue({ isSigned: false, isEncrypted: false });
+      await open();
+      expect(document.querySelector('#editor-ocr-dialog [data-ocr="warning"]').textContent).toBe('');
+    });
+
+    it('should ask before the recognized text is removed, and leave the PDF when the answer is no', async () => {
+      await open();
+      await recognize();
+      byId('editor-ocr-undo').click();
+      await vi.waitFor(() => expect(dialog('editor-confirm-dialog').open).toBe(true));
+      expect(confirmText()).toBe('This PDF is digitally signed. Changing it makes the signature invalid. Do you want to change it?');
+
+      byId('editor-confirm-no').click();
+      await tick();
+      expect(dialog('editor-confirm-dialog').open).toBe(false);
+      expect(removeTextLayers).not.toHaveBeenCalled();
+      expect(isShown('editor-ocr-undo')).toBe(true);
+    });
+
+    it('should remove the text when the answer is yes', async () => {
+      await open();
+      await recognize();
+      byId('editor-ocr-undo').click();
+      await vi.waitFor(() => expect(dialog('editor-confirm-dialog').open).toBe(true));
+      byId('editor-confirm-yes').click();
+      await tick();
+
+      expect(removeTextLayers).toHaveBeenCalledWith(IN_EDITOR);
+      expect(status()).toBe('The recognized text was removed from the PDF.');
+    });
+
+    it('should take closing the question for a no', async () => {
+      await open();
+      await recognize();
+      byId('editor-ocr-undo').click();
+      await vi.waitFor(() => expect(dialog('editor-confirm-dialog').open).toBe(true));
+      dialog('editor-confirm-dialog').close();
+      await tick();
+      expect(removeTextLayers).not.toHaveBeenCalled();
+
+      // Each question has its own answer: an old one does not answer the next.
+      byId('editor-ocr-undo').click();
+      await vi.waitFor(() => expect(dialog('editor-confirm-dialog').open).toBe(true));
+      byId('editor-confirm-yes').click();
+      await tick();
+      expect(removeTextLayers).toHaveBeenCalledTimes(1);
+    });
+
+    it('should ask before corrections are saved, and keep them out of the PDF when the answer is no', async () => {
+      vi.mocked(recognizeDocument).mockResolvedValue(recognized(page(0, 'He11o world', 40)));
+      await open();
+      await recognize();
+      byId('editor-ocr-review').click();
+      await vi.waitFor(() => expect(mountReview).toHaveBeenCalledTimes(1));
+      vi.mocked(mountReview).mock.calls[0][3]();
+      vi.mocked(applyTextLayer).mockClear();
+      byId('editor-ocr-review-close').click();
+      await vi.waitFor(() => expect(dialog('editor-confirm-dialog').open).toBe(true));
+      byId('editor-confirm-no').click();
+      await tick();
+
+      expect(applyTextLayer).not.toHaveBeenCalled();
+      expect(status()).toBe('The corrections are not saved in the PDF.');
+    });
   });
 
   it('should remove the recognized text from the PDF again', async () => {
@@ -362,6 +838,61 @@ describe('Text recognition in the PDF editor', () => {
     expect(dialog('editor-ocr-snip-dialog').open).toBe(false);
   });
 
+  it('should offer the tables as files of their own when the text has tables', async () => {
+    const formats = () => Array.from(byId<HTMLSelectElement>('editor-ocr-format').options, option => option.textContent);
+    vi.mocked(recognizeDocument).mockResolvedValue(recognized(withTable(0), page(2)));
+    await open();
+    expect(formats()).not.toContain('Tables (CSV)');
+    await recognize();
+    await vi.waitFor(() => expect(isShown('editor-ocr-export')).toBe(true));
+    expect(formats().slice(-2)).toEqual(['Tables (CSV)', 'Tables (Excel)']);
+
+    byId<HTMLSelectElement>('editor-ocr-format').value = 'tables-csv';
+    byId('editor-ocr-download').click();
+    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalled());
+    const [csv, name] = vi.mocked(downloadFile).mock.calls[0];
+    expect(name).toBe('Report.csv');
+    expect(await readText(csv)).toBe('Item,Price\r\nPaper,12.50');
+
+    byId<HTMLSelectElement>('editor-ocr-format').value = 'tables-xlsx';
+    byId('editor-ocr-download').click();
+    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(downloadFile).mock.calls[1][1]).toBe('Report.xlsx');
+
+    // Without the text there are no tables to offer.
+    byId('editor-ocr-undo').click();
+    await vi.waitFor(() => expect(formats()).not.toContain('Tables (CSV)'));
+    expect(isShown('editor-ocr-export')).toBe(false);
+  });
+
+  it('should not offer files for tables when the text has none', async () => {
+    await open();
+    await recognize();
+    await vi.waitFor(() => expect(isShown('editor-ocr-export')).toBe(true));
+    expect(Array.from(byId<HTMLSelectElement>('editor-ocr-format').options, option => option.value)).toEqual(['txt', 'md', 'hocr', 'json']);
+  });
+
+  it('should copy the table of an area for a spreadsheet', async () => {
+    localStorage.setItem('bentopdf-ocr-settings', JSON.stringify({ languages: ['eng'] }));
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    await open();
+    byId('editor-ocr-snip').click();
+    await vi.waitFor(() => expect(dialog('editor-ocr-snip-dialog').open).toBe(true));
+    // An area with text only has nothing to copy as a table.
+    expect(isShown('editor-ocr-snip-table')).toBe(false);
+    byId('editor-ocr-snip-close').click();
+
+    vi.mocked(recognizeImage).mockResolvedValue(withTable(0));
+    byId('editor-ocr-snip').click();
+    await vi.waitFor(() => expect(dialog('editor-ocr-snip-dialog').open).toBe(true));
+    expect(isShown('editor-ocr-snip-table')).toBe(true);
+    byId('editor-ocr-snip-table').click();
+    await tick();
+    expect(writeText).toHaveBeenCalledWith('Item\tPrice\nPaper\t12.50');
+    expect(byId('editor-ocr-snip-table').textContent).toBe('Copied');
+  });
+
   it('should say so when the area has no text', async () => {
     localStorage.setItem('bentopdf-ocr-settings', JSON.stringify({ languages: ['eng'] }));
     vi.mocked(recognizeImage).mockResolvedValue({ ...page(0), lines: [] });
@@ -376,6 +907,167 @@ describe('Text recognition in the PDF editor', () => {
     byId('editor-ocr-snip').click();
     expect(showAlert).toHaveBeenCalledWith('No Languages Selected', expect.stringContaining('Recognize Text (OCR)'));
     expect(session.captureArea).not.toHaveBeenCalled();
+  });
+
+  describe('for the page that the editor shows', () => {
+    it('should tell what the page is', async () => {
+      await open();
+      expect(isShown('editor-ocr-pages')).toBe(true);
+      expect(byId('editor-ocr-page').textContent).toBe('Page 1 of 3 is a scan without text.');
+      expect(isShown('editor-ocr-this')).toBe(true);
+
+      turnTo(1);
+      expect(byId('editor-ocr-page').textContent).toBe('Page 2 of 3 has text.');
+      expect(isShown('editor-ocr-this')).toBe(false);
+    });
+
+    it('should say nothing of a page that it does not know', async () => {
+      await open();
+      turnTo(7);
+      expect(isShown('editor-ocr-pages')).toBe(false);
+    });
+
+    it('should offer to recognize only this page', async () => {
+      await open();
+      turnTo(2);
+      byId('editor-ocr-this').click();
+      await vi.waitFor(() => expect(analyzeDocument).toHaveBeenCalledTimes(2));
+      await tick();
+      expect(dialog('editor-ocr-dialog').open).toBe(true);
+      const range = document.querySelector<HTMLInputElement>('#editor-ocr-dialog [data-ocr="range"]');
+      expect(range.value).toBe('3');
+
+      const english = document.querySelector<HTMLInputElement>('#editor-ocr-dialog .lang-checkbox[value="eng"]');
+      english.checked = true;
+      english.dispatchEvent(new Event('change', { bubbles: true }));
+      byId('editor-ocr-run').click();
+      await tick();
+      expect(vi.mocked(recognizeDocument).mock.calls[0][1].pages).toEqual([2]);
+      // The page was chosen for this one time.
+      expect(range.value).toBe('');
+    });
+
+    it('should offer the page in the settings too', async () => {
+      await open();
+      turnTo(2);
+      byId('editor-ocr-start').click();
+      await vi.waitFor(() => expect(analyzeDocument).toHaveBeenCalledTimes(2));
+      await tick();
+      const only = document.querySelector<HTMLButtonElement>('#editor-ocr-dialog [data-ocr="thisPage"]');
+      expect(only.hidden).toBe(false);
+      expect(only.textContent).toBe('Only the page that is shown (3)');
+      only.click();
+      expect(document.querySelector<HTMLInputElement>('#editor-ocr-dialog [data-ocr="range"]').value).toBe('3');
+      expect(document.querySelector('#editor-ocr-dialog [data-ocr="summary"]').textContent).toContain('1 page will be recognized.');
+    });
+
+    it('should list all pages by what they are, and show the page that is clicked', async () => {
+      await open();
+      expect(isShown('editor-ocr-all')).toBe(true);
+      expect(pageList()).toEqual(['Scans without text (2): 1, 3', 'Text (1): 2']);
+
+      byId('editor-ocr-page-list').querySelectorAll('button')[1].click();
+      expect(session.showPage).toHaveBeenCalledWith(2);
+    });
+
+    it('should not list the pages of a file that has one page', async () => {
+      await open([info(0, 'scanned')]);
+      expect(byId('editor-ocr-page').textContent).toBe('Page 1 is a scan without text.');
+      expect(isShown('editor-ocr-all')).toBe(false);
+    });
+
+    it('should count the pages of a long list, and not name them all', async () => {
+      // Every second page is a scan: 30 pages that do not follow one another.
+      await open(Array.from({ length: 60 }, (_, index) => info(index, index % 2 ? 'text' : 'scanned')));
+      const [scans] = pageList();
+      expect(scans).toContain('Scans without text (30): 1, 3, 5');
+      expect(scans.endsWith('47 and 6 more')).toBe(true);
+    });
+
+    it('should know the pages whose text was recognized meanwhile', async () => {
+      await open();
+      await recognize();
+      expect(byId('editor-ocr-page').textContent).toBe('Page 1 of 3 is a scan whose text was recognized here.');
+      expect(isShown('editor-ocr-this')).toBe(false);
+      expect(pageList()).toEqual(['Recognized here (2): 1, 3', 'Text (1): 2']);
+    });
+
+    it('should look at the pages again when the recognized text was removed', async () => {
+      await open();
+      await recognize();
+      byId('editor-ocr-undo').click();
+      await tick();
+      expect(vi.mocked(analyzeDocument).mock.calls.at(-1)[0]).toEqual(new Uint8Array([4]));
+      expect(pageList()).toEqual(['Scans without text (2): 1, 3', 'Text (1): 2']);
+      expect(status()).toBe('The recognized text was removed from the PDF.');
+    });
+
+    it('should not call the removal a failure when the pages cannot be looked at again', async () => {
+      await open();
+      await recognize();
+      vi.mocked(analyzeDocument).mockRejectedValueOnce(new Error('broken'));
+      byId('editor-ocr-undo').click();
+      await tick();
+      expect(status()).toBe('The recognized text was removed from the PDF.');
+      expect(showAlert).not.toHaveBeenCalled();
+    });
+
+    it('should say nothing of the pages while the text is changed, which hides them', async () => {
+      await open();
+      const host: TextEditHost = vi.mocked(setupTextEditing).mock.calls[0][0];
+      host.onEditing(true);
+      expect(isShown('editor-ocr-pages')).toBe(false);
+      host.onEditing(false);
+      expect(isShown('editor-ocr-pages')).toBe(true);
+    });
+  });
+
+  describe('in the toolbar of the editor', () => {
+    const button = (id: string) => session.addButtons.mock.calls[0][0].find((added: { id: string }) => added.id === id);
+
+    it('should have a button to recognize the text, and one to change it', async () => {
+      await open();
+      expect(session.addButtons.mock.calls[0][0]).toMatchObject([
+        { id: 'recognize-text', label: 'Recognize Text (OCR)' },
+        { id: 'edit-text', label: 'Edit Text' },
+      ]);
+
+      button('recognize-text').onClick();
+      expect(dialog('editor-ocr-dialog').open).toBe(true);
+    });
+
+    it('should start to change the text, as the button above the editor does', async () => {
+      await open();
+      const pressed = vi.fn();
+      byId('editor-text-start').addEventListener('click', pressed);
+      // The button is shown by the code that changes the text, which is not run here.
+      button('edit-text').onClick();
+      expect(pressed).not.toHaveBeenCalled();
+      byId('editor-text-start').classList.remove('hidden');
+      button('edit-text').onClick();
+      expect(pressed).toHaveBeenCalledTimes(1);
+    });
+
+    it('should do nothing while the text is recognized', async () => {
+      let finish: (result: OcrResult) => void;
+      vi.mocked(recognizeDocument).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+      await open();
+      await recognize();
+      expect(dialog('editor-ocr-dialog').open).toBe(false);
+      button('recognize-text').onClick();
+      expect(dialog('editor-ocr-dialog').open).toBe(false);
+      finish(recognized(page(0)));
+      await tick();
+    });
+
+    it('should work without them when the toolbar cannot take buttons', async () => {
+      session.addButtons.mockRejectedValue(new Error('The toolbar of the editor has no place for buttons.'));
+      await open();
+      await tick();
+      expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('toolbar'), expect.any(Error));
+      expect(showAlert).not.toHaveBeenCalled();
+      expect(isShown('editor-ocr')).toBe(true);
+    });
   });
 
   it('should stop waiting for the area when Cancel is pressed', async () => {

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { degrees, PDFDocument, PDFName } from 'pdf-lib';
 import { init } from '@embedpdf/pdfium';
 import { PdfiumNative } from '@embedpdf/engines/pdfium';
-import { applyTextLayer, writeTextLayer } from '@/js/ocr/text-layer';
+import { applyTextLayer, readStoredResult, writeTextLayer } from '@/js/ocr/text-layer';
 import { compose, invert, rotation } from '@/js/ocr/geometry';
 import type { OcrLine } from '@/js/ocr/types';
 
@@ -67,6 +67,29 @@ describe('OCR text layer in PDFium', () => {
     ]);
   });
 
+  it('should read the columns of a page one after the other, as the lines are given', async () => {
+    const moved = (from: OcrLine, by: number): OcrLine => ({
+      ...from,
+      words: from.words.map(word => ({ ...word, box: { ...word.box, x0: word.box.x0 + by, x1: word.box.x1 + by } })),
+      box: { ...from.box, x0: from.box.x0 + by, x1: from.box.x1 + by },
+      baseline: { ...from.baseline, x0: from.baseline.x0 + by, x1: from.baseline.x1 + by },
+    });
+    // Two columns with their lines at the same heights. The lines of the second are given after those of the first.
+    const lines = [
+      line(200, ['First', 'column']), line(300, ['goes', 'on']),
+      moved(line(200, ['Second', 'column']), 1100), moved(line(300, ['ends', 'here']), 1100),
+    ];
+    const made = await PDFDocument.create();
+    made.addPage([1200, 800]);
+    const doc = await PDFDocument.load(await made.save());
+    writeTextLayer(doc, { pageIndex: 0, width: 2400, height: 1600, imageToPdf: [0.5, 0, 0, -0.5, 0, 800], orientation: 0, skew: 0, lines });
+    const bytes = await doc.save();
+    const columns = await engine.openDocumentBuffer({ id: 'columns', content: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) }).toPromise();
+
+    const text: string = await engine.extractText(columns, [0]).toPromise();
+    expect(text.trim().split(/\r?\n/)).toEqual(['First column', 'goes on', 'Second column', 'ends here']);
+  });
+
   it('should find words that follow each other, at their places', async () => {
     expect(await search('world again')).toEqual([[160, 270]]);
     expect(await search('мир')).toEqual([[160]]);
@@ -128,6 +151,24 @@ describe('OCR text layer in PDFium', () => {
       expect(await readText(bytes, 'note-shown', false)).toEqual(['Alpha beta gamma', 'delta epsilon zeta']);
       expect(await readText(bytes, 'note-stored', true)).toEqual(['gamma beta Alpha', 'zeta epsilon delta']);
     });
+  });
+
+  it('should keep the words that are stored with the text when PDFium saves the file', async () => {
+    // As the PDF editor does when it gives its PDF to the text recognition, or to a download.
+    const made = await PDFDocument.create();
+    made.addPage([600, 800]).drawRectangle({ x: 10, y: 10, width: 50, height: 50 });
+    const applied = await applyTextLayer(await made.save(), {
+      engine: 'tesseract', languages: ['eng'], failed: [],
+      pages: [{ pageIndex: 0, width: 1200, height: 1600, imageToPdf: [0.5, 0, 0, -0.5, 0, 800], orientation: 0, skew: 0, lines: LINES }],
+    }, { fixOrientation: false });
+
+    const content = applied.bytes.buffer.slice(applied.bytes.byteOffset, applied.bytes.byteOffset + applied.bytes.byteLength);
+    const document = await engine.openDocumentBuffer({ id: 'stored', content }).toPromise();
+    const saved = new Uint8Array(await engine.saveAsCopy(document).toPromise());
+
+    const stored = await readStoredResult(saved);
+    expect(stored.pages).toEqual(applied.pages);
+    expect(stored.pages[0].lines[4].words.map((word) => word.text)).toEqual(['السعر', '250', 'دولار']);
   });
 
   it('should select words from the bottom of letters like "p" to the top of the tall letters', async () => {

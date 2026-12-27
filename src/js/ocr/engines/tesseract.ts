@@ -9,6 +9,12 @@ import type { EngineOptions, OcrEngine, OcrLine, OcrWord, OrientationGuess } fro
 const ENGINE_URL = `${import.meta.env.BASE_URL}tesseract/${version}`;
 
 const LSTM_ENGINE = 1;
+/**
+ * How the lines of a page are looked for: 3 lets Tesseract find the columns and the
+ * pictures of the page itself. tesseract.js takes a page for one block of text (6),
+ * and then reads the lines of columns that are side by side as one line.
+ */
+const PAGE_MODE = 3;
 const LEGACY_ENGINE = 0;
 
 /** More workers each need their own copy of the languages in memory. */
@@ -142,7 +148,7 @@ export function toLines(blocks: Tesseract.Block[] | null): OcrLine[] {
 export function toOrientationGuess(data: Tesseract.DetectData): OrientationGuess | null {
     if (data.orientation_degrees === null || !(data.orientation_confidence >= MIN_ORIENTATION_CONFIDENCE)) return null;
     // Tesseract tells how far the page has to be turned clockwise to be upright.
-    return { degrees: toOrientation(data.orientation_degrees), script: data.script };
+    return { degrees: toOrientation(data.orientation_degrees), script: data.script, scriptConfidence: data.script_confidence ?? 0 };
 }
 
 /**
@@ -177,7 +183,7 @@ export function createOrientationDetector(onDownload?: (name: string) => void) {
 }
 
 /** Starts Tesseract with the languages. Downloads those that are not stored on the device. */
-export async function createTesseractEngine({ languages, pageCount, resolution, onDownload }: EngineOptions): Promise<OcrEngine> {
+export async function createTesseractEngine({ languages, pageCount, resolution, onDownload, tuning = {} }: EngineOptions): Promise<OcrEngine> {
     await ensureLanguages(languages, code => onDownload?.(code));
 
     const scheduler = Tesseract.createScheduler();
@@ -197,7 +203,11 @@ export async function createTesseractEngine({ languages, pageCount, resolution, 
         scheduler.addWorker(worker);
         // Pictures from a canvas do not say how large a page they show. And the text of
         // a line is to have spaces only where the page has them: see toWords.
-        await worker.setParameters({ user_defined_dpi: String(resolution), preserve_interword_spaces: '1' });
+        await worker.setParameters({
+            user_defined_dpi: String(resolution),
+            preserve_interword_spaces: '1',
+            tessedit_pageseg_mode: String(tuning.pageMode ?? PAGE_MODE) as Tesseract.PSM,
+        });
     }));
     const failed = started.find((start): start is PromiseRejectedResult => start.status === 'rejected');
     if (failed) {

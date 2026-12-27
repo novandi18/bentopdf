@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { gzipSync } from 'node:zlib';
 import { modelPacks } from '@/js/ocr/engines/paddle-models';
 import { isOutdated } from '@/js/pwa';
-import { downloadModelPack, ENGINE_URL, getStoredModelPacks, loadModelPack, ModelError, refreshEngine, removeModelPack, RUNTIME_URL } from '@/js/utils/ocr-models';
+import { downloadModelPack, ENGINE_URL, getStoredModelPacks, loadModelPack, loadModelPacks, ModelError, refreshEngine, removeModelPack, RUNTIME_URL } from '@/js/utils/ocr-models';
 
 // -------------------- MOCKS --------------------
 vi.mock('@/js/pwa', () => ({ isOutdated: vi.fn() }));
@@ -97,6 +97,16 @@ describe('Files of the AI text recognition', () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(text(files.recognition)).toBe('reads latin');
     expect(text(files.runtime)).toBe(PROGRAM);
+  });
+
+  it('should give the files of two models at once, each model in its place', async () => {
+    const files = await loadModelPacks([korean, latin]);
+
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url).sort()).toEqual([DETECTION, LATIN, KOREAN, RUNTIME, ENGINE].sort());
+    expect(files.recognitions.map(text)).toEqual(['reads korean', 'reads latin']);
+    expect(text(files.detection)).toBe('finds lines');
+    expect(text(files.runtime)).toBe(PROGRAM);
+    expect(await getStoredModelPacks()).toEqual(['latin', 'korean']);
   });
 
   it('should download only what a second model adds', async () => {

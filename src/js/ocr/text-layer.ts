@@ -1,12 +1,13 @@
 import {
     beginMarkedContent, beginText, concatTransformationMatrix, decodePDFRawStream, degrees, drawObject,
-    endMarkedContent, endText, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFObject,
+    endMarkedContent, endText, PDFArray, PDFContentStream, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFObject,
     PDFOperator, PDFPage, PDFRawStream, PDFRef, PDFStream, PDFString, popGraphicsState, pushGraphicsState,
     setCharacterSqueeze, setFontAndSize, setTextMatrix, setTextRenderingMode, showText, TextRenderingMode,
 } from 'pdf-lib';
 import { applyToPoint, applyToVector, compose } from './geometry.js';
+import { hashContent, packPage, unpackPage } from './store.js';
 import { isRightToLeft, needsSpace } from './text.js';
-import type { Matrix, OcrLine, OcrPage, OcrResult, OcrWord, Point } from './types.js';
+import type { EngineId, Matrix, OcrLine, OcrPage, OcrResult, OcrWord, Point } from './types.js';
 
 /**
  * The recognized text is added to a page as text that is not painted. It can be
@@ -77,6 +78,8 @@ end
  * a page draws its layer has the mark too: analyze.ts and render.ts look for it there.
  */
 export const MARK = 'BentoPdfOcr';
+/** On a layer: the words that its text was written from, see store.ts. */
+const DATA = PDFName.of('BentoPdfOcrData');
 const LAYER_NAME = 'BentoOcr';
 const LAYER_USE = /^\s*q\s*\/BentoPdfOcr\s+BMC\s*\/BentoOcr[^\s/]*\s+Do\s*EMC\s*Q\s*$/;
 const X_OBJECT = PDFName.of('XObject');
@@ -100,10 +103,13 @@ interface Font {
 
 const fonts = new WeakMap<PDFDocument, Font>();
 
-function streamText(stream: PDFStream) {
-    const bytes = stream instanceof PDFRawStream ? decodePDFRawStream(stream).decode() : stream.getContents();
-    return new TextDecoder('latin1').decode(bytes);
+/** The content of a stream as it is before it is packed. */
+function streamBytes(stream: PDFStream) {
+    if (stream instanceof PDFRawStream) return decodePDFRawStream(stream).decode();
+    return stream instanceof PDFContentStream ? stream.getUnencodedContents() : stream.getContents();
 }
+
+const streamText = (stream: PDFStream) => new TextDecoder('latin1').decode(streamBytes(stream));
 
 /** All pages use the same font. A document that has it from an earlier time gets no second one. */
 function embedFont(doc: PDFDocument): Font {
@@ -293,13 +299,31 @@ export function hasTextLayer(doc: PDFDocument, pageIndex: number) {
     return (mark?.asNumber() ?? 0) > 0;
 }
 
-function createLayer(doc: PDFDocument, page: PDFPage, operators: PDFOperator[]) {
+/** Which engine recognized a page, and in which languages. Kept with the words of the page. */
+export interface RecognizedBy {
+    engine: EngineId;
+    languages: string[];
+}
+
+function createLayer(doc: PDFDocument, page: PDFPage, operators: PDFOperator[], words?: { page: OcrPage; by: RecognizedBy }) {
     const { x, y, width, height } = page.getMediaBox();
-    return doc.context.formXObject(operators, {
+    const layer = doc.context.formXObject(operators, {
         BBox: [x, y, x + width, y + height],
         Resources: operators.length ? { Font: { [FONT_KEY]: embedFont(doc).ref } } : {},
         [MARK]: operators.length ? 1 : 0,
     });
+    if (operators.length && words) {
+        const packed = packPage(words.page, words.by.engine, words.by.languages, hashContent(layer.getUnencodedContents()));
+        // As bytes: characters that are not Latin would be lost as text.
+        layer.dict.set(DATA, doc.context.register(doc.context.flateStream(new Uint8Array(new TextEncoder().encode(packed)))));
+    }
+    return layer;
+}
+
+/** Removes the stored words of a layer that is replaced or removed, so that they do not stay in the file. */
+function dropWords(doc: PDFDocument, layer: PDFStream) {
+    const words = layer.dict.get(DATA);
+    if (words instanceof PDFRef) doc.context.delete(words);
 }
 
 /**
@@ -316,13 +340,17 @@ function separateResources(page: PDFPage) {
 /**
  * Adds the recognized text of a page, or replaces the text that this app added
  * before. Returns whether there was text to add.
+ *
+ * @param by When given, the words are kept in the PDF too, see readStoredPages.
  */
-export function writeTextLayer(doc: PDFDocument, result: OcrPage) {
+export function writeTextLayer(doc: PDFDocument, result: OcrPage, by?: RecognizedBy) {
     const page = doc.getPage(result.pageIndex);
     const operators = describePage(doc, result);
+    const words = by && { page: result, by };
     const existing = findLayer(page);
     if (existing) {
-        doc.context.assign(existing.ref, createLayer(doc, page, operators));
+        dropWords(doc, existing.stream);
+        doc.context.assign(existing.ref, createLayer(doc, page, operators, words));
         return operators.length > 0;
     }
     if (!operators.length) return false;
@@ -331,7 +359,7 @@ export function writeTextLayer(doc: PDFDocument, result: OcrPage) {
     // Puts the content that is there between "q" and "Q". Whatever it leaves behind,
     // such as a scaled coordinate system, then does not move the new text.
     page.node.normalize();
-    const key = page.node.newXObject(LAYER_NAME, doc.context.register(createLayer(doc, page, operators)));
+    const key = page.node.newXObject(LAYER_NAME, doc.context.register(createLayer(doc, page, operators, words)));
     const use = doc.context.contentStream([
         pushGraphicsState(), beginMarkedContent(MARK), drawObject(key), endMarkedContent(), popGraphicsState(),
     ]);
@@ -343,7 +371,8 @@ export function writeTextLayer(doc: PDFDocument, result: OcrPage) {
 export function removeTextLayer(doc: PDFDocument, pageIndex: number) {
     if (!hasTextLayer(doc, pageIndex)) return false;
     const page = doc.getPage(pageIndex);
-    const { key, ref } = findLayer(page);
+    const { key, ref, stream: layer } = findLayer(page);
+    dropWords(doc, layer);
 
     // The part of the page that draws the layer is removed with it, if it still is a
     // part of its own. Another program may have merged it with the rest of the page:
@@ -502,15 +531,48 @@ export async function applyTextLayer(bytes: Uint8Array | ArrayBuffer, result: Oc
             orientation: fixOrientation ? 0 : page.orientation,
             rotation: page.view ? turns(pdfPage) : page.rotation,
         };
-        if (writeTextLayer(doc, placed)) written.push(page.pageIndex);
+        if (writeTextLayer(doc, placed, result)) written.push(page.pageIndex);
         return placed;
     });
     return { bytes: await doc.save(), written, skipped, pages };
 }
 
-/** Removes the text that this app added, from all pages. Returns nothing when there was none. */
-export async function removeTextLayers(bytes: Uint8Array | ArrayBuffer) {
+/**
+ * The words that are kept in a PDF, of the pages whose invisible text is still the one
+ * that was written from them. A page is where it is in the document now.
+ */
+export function readStoredPages(doc: PDFDocument) {
+    return doc.getPages().flatMap((page, pageIndex) => {
+        const layer = findLayer(page)?.stream;
+        const words = layer?.dict.lookupMaybe(DATA, PDFStream);
+        if (!words || !hasTextLayer(doc, pageIndex)) return [];
+        try {
+            const stored = unpackPage(new TextDecoder().decode(streamBytes(words)), pageIndex);
+            return stored && stored.layerHash === hashContent(streamBytes(layer)) ? [stored] : [];
+        } catch {
+            return []; // Packed in a way that cannot be read here.
+        }
+    });
+}
+
+/**
+ * What was recognized in a PDF at an earlier time, from the words that are kept in
+ * it. Nothing when it has none.
+ */
+export async function readStoredResult(bytes: Uint8Array | ArrayBuffer): Promise<OcrResult | null> {
+    const stored = readStoredPages(await loadPdf(bytes));
+    if (!stored.length) return null;
+    return {
+        engine: stored[0].engine,
+        languages: [...new Set(stored.flatMap(({ languages }) => languages))],
+        pages: stored.map(({ page }) => page),
+        failed: [],
+    };
+}
+
+/** Removes the text that this app added, from all pages or from these (counted from 0). Returns nothing when there was none. */
+export async function removeTextLayers(bytes: Uint8Array | ArrayBuffer, only?: number[]) {
     const doc = await loadPdf(bytes);
-    const removed = doc.getPages().map((_, index) => removeTextLayer(doc, index));
+    const removed = doc.getPages().map((_, index) => (!only || only.includes(index)) && removeTextLayer(doc, index));
     return removed.some(Boolean) ? doc.save() : null;
 }

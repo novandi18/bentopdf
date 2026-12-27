@@ -16,6 +16,9 @@ ENV OCR_LANGUAGES=$OCR_LANGUAGES
 # --build-arg OCR_AI_MODELS=latin,chinese, or OCR_AI_MODELS=none to leave it out.
 ARG OCR_AI_MODELS=""
 ENV OCR_AI_MODELS=$OCR_AI_MODELS
+# And for the fonts of the PDF editor (50 MB), for example --build-arg EDITOR_FONTS=latin,serif,mono.
+ARG EDITOR_FONTS=""
+ENV EDITOR_FONTS=$EDITOR_FONTS
 
 # Build without type checking (vite build only)
 RUN npm run build -- --mode production

@@ -102,6 +102,55 @@ export async function repairPdf(file: File) {
     });
 }
 
+/** A PDF without its protection, and what the password allows that took it off. */
+export interface Unlocked {
+    pdf: Uint8Array<ArrayBuffer>;
+    /** The password is the one of the owner of the PDF, who may do anything with it. */
+    isOwner: boolean;
+    /** With this password, the pages may be changed. */
+    mayModify: boolean;
+}
+
+// A copy for qpdf: it takes the memory of bytes that it is given, and leaves an empty array behind.
+const copyOf = (bytes: Uint8Array) => bytes.slice();
+
+/**
+ * Takes the protection off a PDF. Rejects with the reason "password" when this is not a
+ * password of the PDF. A PDF without protection is given back as it is.
+ */
+export async function unlockPdf(bytes: Uint8Array, password: string): Promise<Unlocked> {
+    return withQpdf(async (qpdf) => {
+        // Tells about the protection without reading the pages, so also with a wrong password.
+        const { exitCode, stdout, stderr } = await qpdf.run([`--password=${password}`, '--show-encryption', 'input.pdf'], { files: { 'input.pdf': copyOf(bytes) } });
+        if (exitCode !== SUCCESS && exitCode !== SUCCESS_WITH_WARNINGS) {
+            throw new QpdfFailure(/: invalid password$/m.test(stderr) ? 'password' : 'document', stderr);
+        }
+        if (/^File is not encrypted$/m.test(stdout)) return { pdf: new Uint8Array(bytes), isOwner: true, mayModify: true };
+        if (/^Incorrect password supplied$/m.test(stdout)) throw new QpdfFailure('password', 'This is not a password of the PDF.');
+        const isOwner = /^Supplied password is owner password$/m.test(stdout);
+        const { pdf } = await run(qpdf, copyOf(bytes), [`--password=${password}`, '--decrypt']);
+        return { pdf, isOwner, mayModify: isOwner || /^modify other: allowed$/m.test(stdout) };
+    });
+}
+
+/**
+ * Protects a PDF as another one is protected: with the same passwords, which do not
+ * have to be known both, and with the same permissions. The password is one that opens
+ * the other PDF.
+ */
+export async function protectLike(bytes: Uint8Array, protectedPdf: Uint8Array, password: string) {
+    return withQpdf(async (qpdf) => {
+        const { exitCode, stderr, files } = await qpdf.run(
+            ['--copy-encryption=protected.pdf', `--encryption-file-password=${password}`, 'input.pdf', 'output.pdf'],
+            { files: { 'input.pdf': copyOf(bytes), 'protected.pdf': copyOf(protectedPdf) } },
+        );
+        if (exitCode !== SUCCESS && exitCode !== SUCCESS_WITH_WARNINGS) {
+            throw new QpdfFailure(/: invalid password$/m.test(stderr) ? 'password' : 'document', stderr);
+        }
+        return files['output.pdf'];
+    });
+}
+
 /** Encrypts with AES-256. Without permissions, everyone who can open the file may do anything with it. */
 export function encryptionOptions(userPassword: string, ownerPassword: string, permissions?: Permissions) {
     const allow = (isAllowed: boolean) => (isAllowed ? 'y' : 'n');

@@ -1,4 +1,4 @@
-import { showLoader, hideLoader, showAlert } from '../ui.js';
+import { showLoader, hideLoader, showAlert, observeToolSize } from '../ui.js';
 import { downloadFile, readFileAsArrayBuffer } from '../utils/helpers.js';
 import { state } from '../state.js';
 import Cropper from "cropperjs";
@@ -13,9 +13,21 @@ const cropperState = {
     currentPageNum: 1,
     cropper: null,
     originalPdfBytes: null,
-    cropperImageElement: null,
     pageCrops: {}, 
 };
+
+function mountCropper(image: HTMLImageElement, data?: Cropper.SetDataOptions) {
+    cropperState.cropper?.destroy();
+    cropperState.cropper = new Cropper(image, {
+        viewMode: 1,
+        background: false,
+        autoCropArea: 0.8,
+        responsive: false,
+        rotatable: false,
+        zoomable: false,
+        data,
+    });
+}
 
 /**
  * Saves the current crop data to the state object.
@@ -51,43 +63,30 @@ async function displayPageAsImage(num: any) {
         tempCanvas.height = viewport.height;
         await page.render({ canvasContext: tempCtx, viewport: viewport }).promise;
 
-        if (cropperState.cropper) {
-            cropperState.cropper.destroy();
-        }
-
+        const container = document.getElementById('cropper-container');
         const image = document.createElement('img');
-        image.src = tempCanvas.toDataURL('image/png');
-        document.getElementById('cropper-container').innerHTML = '';
-        document.getElementById('cropper-container').appendChild(image);
-
         image.onload = () => {
-            cropperState.cropper = new Cropper(image, {
-                viewMode: 1,
-                background: false,
-                autoCropArea: 0.8,
-                responsive: true,
-                rotatable: false,
-                zoomable: false,
-            });
-
-            // Restore saved crop data for this page
+            if (!image.isConnected) return;
             const savedCrop = cropperState.pageCrops[num];
-            if (savedCrop) {
-                const imageData = cropperState.cropper.getImageData();
-                const cropData = {
-                    x: savedCrop.x * imageData.naturalWidth,
-                    y: savedCrop.y * imageData.naturalHeight,
-                    width: savedCrop.width * imageData.naturalWidth,
-                    height: savedCrop.height * imageData.naturalHeight,
-                };
-                cropperState.cropper.setData(cropData);
-            }
+            mountCropper(image, savedCrop && {
+                x: savedCrop.x * image.naturalWidth,
+                y: savedCrop.y * image.naturalHeight,
+                width: savedCrop.width * image.naturalWidth,
+                height: savedCrop.height * image.naturalHeight,
+            });
+            observeToolSize(container, () => {
+                if (!image.isConnected) return;
+                const crop = cropperState.cropper.getData();
+                if (crop.width && crop.height) mountCropper(image, crop);
+            });
 
             updatePageInfo();
             enableControls();
             hideLoader();
             showAlert('Ready', 'Please select an area to crop.');
         };
+        container.replaceChildren(image);
+        image.src = tempCanvas.toDataURL('image/png');
     } catch (error) {
         console.error("Error rendering page:", error);
         showAlert('Error', 'Failed to render page.');

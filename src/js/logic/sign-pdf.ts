@@ -2,6 +2,7 @@ import { showLoader, hideLoader, showAlert } from '../ui.js';
 import { downloadFile } from '../utils/helpers.js';
 import { state } from '../state.js';
 import html2canvas from 'html2canvas';
+import * as pdfjsLib from 'pdfjs-dist';
 
 const signState = {
     pdf: null, canvas: null, context: null, pageRendering: false,
@@ -65,11 +66,22 @@ function drawResizeHandles(sig: any) {
 }
 
 
+function setZoom(scale: number) {
+    const ratio = scale / signState.scale;
+    for (const signature of signState.placedSignatures) {
+        signature.x *= ratio;
+        signature.y *= ratio;
+        signature.width *= ratio;
+        signature.height *= ratio;
+    }
+    signState.scale = scale;
+    return renderPage(signState.currentPageNum);
+}
+
 async function fitToWidth() {
     const page = await signState.pdf.getPage(signState.currentPageNum);
     const container = document.getElementById('canvas-container-sign');
-    signState.scale = container.clientWidth / page.getViewport({ scale: 1.0 }).width;
-    renderPage(signState.currentPageNum);
+    return setZoom(container.clientWidth / page.getViewport({ scale: 1.0 }).width);
 }
 
 
@@ -90,16 +102,24 @@ function setupDrawingCanvas() {
     // @ts-expect-error TS(2339) FIXME: Property 'value' does not exist on type 'HTMLEleme... Remove this comment to see the full error message
     signState.drawContext.strokeStyle = colorPicker.value;
 
-    const start = (e: any) => {
+    const drawPoint = (e: MouseEvent | TouchEvent) => {
+        const point = 'touches' in e ? e.touches[0] : e;
+        const bounds = signState.drawCanvas.getBoundingClientRect();
+        return {
+            x: (point.clientX - bounds.left) * rect.width / bounds.width,
+            y: (point.clientY - bounds.top) * rect.height / bounds.height,
+        };
+    };
+    const start = (e: MouseEvent | TouchEvent) => {
         signState.isDrawing = true;
-        const pos = getMousePos(signState.drawCanvas, e.touches ? e.touches[0] : e);
+        const pos = drawPoint(e);
         signState.drawContext.beginPath();
         signState.drawContext.moveTo(pos.x, pos.y);
     };
-    const draw = (e: any) => {
+    const draw = (e: MouseEvent | TouchEvent) => {
         if (!signState.isDrawing) return;
         e.preventDefault();
-        const pos = getMousePos(signState.drawCanvas, e.touches ? e.touches[0] : e);
+        const pos = drawPoint(e);
         signState.drawContext.lineTo(pos.x, pos.y);
         signState.drawContext.stroke();
     };
@@ -301,11 +321,13 @@ function setupPlacementListeners() {
 
 export async function setupSignTool() {
     document.getElementById('signature-editor').classList.remove('hidden');
+    signState.currentPageNum = 1;
+    signState.placedSignatures = [];
+    signState.activeSignature = null;
     
     signState.canvas = document.getElementById('canvas-sign');
     signState.context = signState.canvas.getContext('2d');
     const pdfData = await state.pdfDoc.save();
-    // @ts-expect-error TS(2304) FIXME: Cannot find name 'pdfjsLib'.
     signState.pdf = await pdfjsLib.getDocument({ data: pdfData }).promise;
     document.getElementById('total-pages-display-sign').textContent = signState.pdf.numPages;
     
@@ -315,8 +337,8 @@ export async function setupSignTool() {
 
     document.getElementById('prev-page-sign').onclick = () => { if (signState.currentPageNum > 1) { signState.currentPageNum--; renderPage(signState.currentPageNum); } };
     document.getElementById('next-page-sign').onclick = () => { if (signState.currentPageNum < signState.pdf.numPages) { signState.currentPageNum++; renderPage(signState.currentPageNum); } };
-    document.getElementById('zoom-in-btn').onclick = () => { signState.scale += 0.25; renderPage(signState.currentPageNum); };
-    document.getElementById('zoom-out-btn').onclick = () => { signState.scale = Math.max(0.25, signState.scale - 0.25); renderPage(signState.currentPageNum); };
+    document.getElementById('zoom-in-btn').onclick = () => setZoom(signState.scale + 0.25);
+    document.getElementById('zoom-out-btn').onclick = () => setZoom(Math.max(0.25, signState.scale - 0.25));
     document.getElementById('fit-width-btn').onclick = fitToWidth;
     document.getElementById('undo-btn').onclick = () => { signState.placedSignatures.pop(); drawSignatures(); };
     

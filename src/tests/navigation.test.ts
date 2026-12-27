@@ -57,7 +57,7 @@ describe('Back button', () => {
     reloadIfOutdated.mockReturnValue(false);
     closed = vi.fn();
     document.body.innerHTML =
-      `<button id="back-to-grid"></button>${SHELL.map((id) => `<div id="${id}"></div>`).join('')}`;
+      `<button id="back-to-grid"></button><button id="extended-mode"><span></span></button>${SHELL.map((id) => `<div id="${id}"></div>`).join('')}`;
     byId('loader-modal').classList.add('hidden');
     byId('alert-modal').classList.add('hidden');
     byId('tool-interface').classList.add('hidden');

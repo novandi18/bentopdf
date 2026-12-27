@@ -28,10 +28,11 @@ export class ModelError extends Error {
     }
 }
 
-/** The files of a model pack, as the engine gets them. */
+/** The files of model packs, as the engine gets them. */
 export interface ModelFiles {
     detection: ArrayBuffer;
-    recognition: ArrayBuffer;
+    /** The model of each pack, in the order of the packs. */
+    recognitions: ArrayBuffer[];
     runtime: ArrayBuffer;
 }
 
@@ -129,11 +130,11 @@ async function unpack(data: ArrayBuffer) {
 }
 
 /**
- * The files that the engine needs to read the languages of a pack. Downloads those that
+ * The files that the engine needs to read the languages of packs. Downloads those that
  * are not on the device, and tells how far that is, from 0 to 1.
  */
-export async function loadModelPack(pack: ModelPack, onProgress?: (fraction: number) => void): Promise<ModelFiles> {
-    const urls = [modelUrl(DETECTION_MODEL), modelUrl(pack.model), runtimeUrl];
+export async function loadModelPacks(packs: ModelPack[], onProgress?: (fraction: number) => void): Promise<ModelFiles> {
+    const urls = [modelUrl(DETECTION_MODEL), runtimeUrl, ...packs.map(({ model }) => modelUrl(model))];
     const sizes = new Map<string, { loaded: number; total: number }>();
     const track = (url: string) => (loaded: number, total: number) => {
         sizes.set(url, { loaded, total });
@@ -146,13 +147,19 @@ export async function loadModelPack(pack: ModelPack, onProgress?: (fraction: num
     const files = urls.map(url => load(url, track(url)));
     const engine = keepEngine();
     try {
-        const [detection, recognition, runtime] = await Promise.all(files);
+        const [detection, runtime, ...recognitions] = await Promise.all(files);
         await engine;
-        return { detection, recognition, runtime: await unpack(runtime) };
+        return { detection, recognitions, runtime: await unpack(runtime) };
     } catch (e) {
         await Promise.allSettled([...files, engine]); // Otherwise a retry would download the other files twice.
         throw e;
     }
+}
+
+/** The files that the engine needs to read the languages of one pack. */
+export async function loadModelPack(pack: ModelPack, onProgress?: (fraction: number) => void) {
+    const { detection, recognitions: [recognition], runtime } = await loadModelPacks([pack], onProgress);
+    return { detection, recognition, runtime };
 }
 
 /** The packs that are on the device, by their ids. */

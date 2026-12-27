@@ -1,4 +1,4 @@
-import { resetState } from './state.js';
+import { resetState, state } from './state.js';
 import { formatBytes } from './utils/helpers.js';
 import { ocrControlsHTML } from './ocr/controls.js';
 import { EXPORT_TYPES } from './ocr/export.js';
@@ -12,6 +12,7 @@ export const dom = {
     toolInterface: document.getElementById('tool-interface'),
     toolContent: document.getElementById('tool-content'),
     backToGridBtn: document.getElementById('back-to-grid'),
+    extendedModeBtn: document.querySelector<HTMLButtonElement>('#extended-mode'),
     loaderModal: document.getElementById('loader-modal'),
     loaderText: document.getElementById('loader-text'),
     alertModal: document.getElementById('alert-modal'),
@@ -40,8 +41,41 @@ export const showAlert = (title: any, message: any) => {
 
 export const hideAlert = () => dom.alertModal.classList.add('hidden');
 
-export const switchView = (view: any) => {
+function setExtendedMode(enabled: boolean) {
+    document.body.toggleAttribute('data-tool-extended', enabled);
+    dom.extendedModeBtn.querySelector('span').textContent = enabled ? 'Exit Extended Mode' : 'Extended Mode';
+}
+
+export function setupExtendedMode() {
+    dom.extendedModeBtn.addEventListener('click', () => {
+        const enabled = !document.body.hasAttribute('data-tool-extended');
+        setExtendedMode(enabled);
+        if (!enabled) dom.extendedModeBtn.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    });
+}
+
+const extendedTools = new Set(['edit', 'compare-pdfs', 'cropper', 'sign-pdf', 'form-filler']);
+let toolSizeObserver: ResizeObserver | undefined;
+
+export function observeToolSize(element: HTMLElement, resize: () => void) {
+    toolSizeObserver?.disconnect();
+    let width = element.clientWidth;
+    let height = element.clientHeight;
+    toolSizeObserver = new ResizeObserver(() => {
+        if (!element.isConnected || (element.clientWidth === width && element.clientHeight === height)) return;
+        width = element.clientWidth;
+        height = element.clientHeight;
+        if (width && height) resize();
+    });
+    toolSizeObserver.observe(element);
+}
+
+export const switchView = (view: 'grid' | 'tool') => {
+    setExtendedMode(false);
+    dom.extendedModeBtn.hidden = view !== 'tool' || !extendedTools.has(state.activeTool);
     if (view === 'grid') {
+        toolSizeObserver?.disconnect();
+        toolSizeObserver = undefined;
         dom.gridView.classList.remove('hidden');
         dom.toolInterface.classList.add('hidden');
         // show hero and features and header
@@ -734,6 +768,9 @@ compress: () => `
                 <button id="editor-ocr-start" type="button" class="btn bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold px-4 py-2 rounded-lg flex items-center gap-2 disabled:opacity-50">
                     <i data-lucide="scan-text" class="w-4 h-4"></i> Recognize Text (OCR)
                 </button>
+                <button id="editor-text-start" type="button" title="Click a line of text on a page and type over it" class="hidden btn bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold px-4 py-2 rounded-lg flex items-center gap-2 disabled:opacity-50">
+                    <i data-lucide="text-cursor-input" class="w-4 h-4"></i> Edit Text
+                </button>
                 <button id="editor-ocr-snip" type="button" title="Draw a box on a page to read the text in it" class="btn bg-gray-700 hover:bg-gray-600 text-white text-sm font-semibold px-4 py-2 rounded-lg flex items-center gap-2 disabled:opacity-50">
                     <i data-lucide="scan-line" class="w-4 h-4"></i> Read an Area
                 </button>
@@ -746,14 +783,59 @@ compress: () => `
                 </span>
                 <button id="editor-ocr-undo" type="button" class="hidden btn bg-gray-700 hover:bg-gray-600 text-white text-sm font-semibold px-4 py-2 rounded-lg">Remove Recognized Text</button>
                 <button id="editor-ocr-cancel" type="button" class="hidden btn bg-red-700 hover:bg-red-600 text-white text-sm font-semibold px-4 py-2 rounded-lg">Cancel</button>
+                <button id="editor-ocr-partial" type="button" title="Adds the text of the pages that were read before the work was stopped" class="hidden btn bg-gray-700 hover:bg-gray-600 text-white text-sm font-semibold px-4 py-2 rounded-lg"></button>
+                <button id="editor-ocr-discard" type="button" title="Removes what was read from this device. The pages are then read anew." class="hidden btn bg-gray-700 hover:bg-gray-600 text-white text-sm font-semibold px-4 py-2 rounded-lg">Discard What Was Read</button>
             </div>
             <p id="editor-ocr-status" class="mt-2 text-sm text-gray-300 empty:hidden" role="status"></p>
+            <div id="editor-ocr-pages" class="hidden mt-2 text-sm text-gray-400">
+                <p>
+                    <span id="editor-ocr-page"></span>
+                    <button id="editor-ocr-this" type="button" class="hidden ml-1 text-indigo-300 hover:text-indigo-200 underline disabled:opacity-50">Recognize this page</button>
+                </p>
+                <details id="editor-ocr-all" class="hidden mt-1">
+                    <summary class="cursor-pointer hover:text-gray-200">All pages</summary>
+                    <ul id="editor-ocr-page-list" class="mt-1 space-y-1"></ul>
+                </details>
+            </div>
             <div id="editor-ocr-progress" class="hidden mt-2 w-full bg-gray-700 rounded-full h-2">
                 <div id="editor-ocr-bar" class="bg-indigo-600 h-2 rounded-full transition-width duration-300" style="width: 0%"></div>
             </div>
         </div>
-        <div id="embed-pdf-wrapper" class="hidden mt-3 w-full h-[75vh] border border-gray-600 rounded-lg">
+        <div id="embed-pdf-wrapper" class="hidden relative mt-3 w-full h-[75vh] border border-gray-600 rounded-lg">
             <div id="embed-pdf-container" class="w-full h-full"></div>
+            <div id="editor-text" class="hidden absolute inset-0 z-10 flex flex-col bg-gray-900 rounded-lg overflow-hidden" role="region" aria-label="Edit the text of the PDF">
+                <div id="editor-text-bar" class="flex flex-wrap items-center gap-2 p-2 bg-gray-800 border-b border-gray-700">
+                    <span class="text-sm font-semibold text-white px-2">Edit Text</span>
+                    <button id="editor-text-undo" type="button" title="Undo (Ctrl+Z)" aria-label="Undo" class="btn bg-gray-700 hover:bg-gray-600 text-white p-2 rounded-lg disabled:opacity-40" disabled><i data-lucide="undo-2" class="w-4 h-4"></i></button>
+                    <button id="editor-text-redo" type="button" title="Redo (Ctrl+Y)" aria-label="Redo" class="btn bg-gray-700 hover:bg-gray-600 text-white p-2 rounded-lg disabled:opacity-40" disabled><i data-lucide="redo-2" class="w-4 h-4"></i></button>
+                    <button id="editor-text-zoom-out" type="button" title="Zoom out" aria-label="Zoom out" class="btn bg-gray-700 hover:bg-gray-600 text-white p-2 rounded-lg disabled:opacity-40"><i data-lucide="zoom-out" class="w-4 h-4"></i></button>
+                    <span id="editor-text-zoom" class="text-sm text-gray-300 w-12 text-center">100%</span>
+                    <button id="editor-text-zoom-in" type="button" title="Zoom in" aria-label="Zoom in" class="btn bg-gray-700 hover:bg-gray-600 text-white p-2 rounded-lg disabled:opacity-40"><i data-lucide="zoom-in" class="w-4 h-4"></i></button>
+                    <label id="editor-text-scan" class="hidden flex items-center gap-2 text-sm text-gray-300">
+                        <span>On scans</span>
+                        <select id="editor-text-scan-mode" title="What a change does to a line of a scan" class="bg-gray-700 border border-gray-600 text-white text-sm rounded-lg px-2 py-1.5">
+                            <option value="page">Replace on page</option>
+                            <option value="hidden">Fix hidden text only</option>
+                        </select>
+                    </label>
+                    <div id="editor-text-format" class="flex items-center gap-2" role="group" aria-label="Look of the line that is changed">
+                        <select id="editor-text-font" title="Font of the line" aria-label="Font of the line" class="bg-gray-700 border border-gray-600 text-white text-sm rounded-lg px-2 py-1.5 disabled:opacity-40" disabled>
+                            <option value="own">Same font</option>
+                            <option value="sans">Sans-serif</option>
+                            <option value="serif">Serif</option>
+                            <option value="mono">Monospace</option>
+                        </select>
+                        <input id="editor-text-size" type="number" min="4" max="200" step="0.5" title="Size of the letters, in points" aria-label="Size of the letters, in points" class="w-20 bg-gray-700 border border-gray-600 text-white text-sm rounded-lg px-2 py-1.5 disabled:opacity-40" disabled>
+                        <input id="editor-text-color" type="color" value="#000000" title="Color of the letters" aria-label="Color of the letters" class="w-9 h-9 p-0.5 bg-gray-700 border border-gray-600 rounded-lg cursor-pointer disabled:opacity-40 disabled:cursor-default" disabled>
+                    </div>
+                    <div class="flex items-center gap-2 ml-auto">
+                        <button id="editor-text-cancel" type="button" class="btn bg-gray-700 hover:bg-gray-600 text-white text-sm font-semibold px-4 py-2 rounded-lg">Cancel</button>
+                        <button id="editor-text-done" type="button" class="btn bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold px-4 py-2 rounded-lg disabled:opacity-50">Done</button>
+                    </div>
+                    <p id="editor-text-status" class="basis-full min-h-[1.25rem] text-sm text-gray-300 px-2" role="status"></p>
+                </div>
+                <div id="editor-text-pages" class="flex-1 overflow-auto p-6" tabindex="-1"></div>
+            </div>
         </div>
 
         <dialog id="editor-ocr-dialog" closedby="any" aria-labelledby="editor-ocr-title"
@@ -786,7 +868,34 @@ compress: () => `
                 <textarea id="editor-ocr-snip-text" rows="8" class="w-full bg-gray-900 border border-gray-600 text-gray-300 rounded-lg p-2.5 font-sans" aria-label="Recognized text"></textarea>
                 <div class="flex justify-end gap-2">
                     <button id="editor-ocr-snip-close" type="button" class="btn bg-gray-700 hover:bg-gray-600 text-white font-semibold px-4 py-2 rounded-lg">Close</button>
+                    <button id="editor-ocr-snip-table" type="button" title="Copy only the table, for pasting into a spreadsheet" class="hidden btn bg-gray-700 hover:bg-gray-600 text-white font-semibold px-4 py-2 rounded-lg">Copy as Table</button>
                     <button id="editor-ocr-snip-copy" type="button" class="btn bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 rounded-lg">Copy</button>
+                </div>
+            </div>
+        </dialog>
+
+        <dialog id="editor-password-dialog" aria-labelledby="editor-password-title"
+            class="m-auto w-[calc(100%-2rem)] max-w-md bg-gray-800 text-gray-300 rounded-lg border border-gray-700 shadow-xl backdrop:bg-black/75">
+            <form id="editor-password-form" class="p-6 space-y-4">
+                <h2 id="editor-password-title" class="text-xl font-bold text-white">Password of the PDF</h2>
+                <p id="editor-password-text" class="text-sm" role="status"></p>
+                <input id="editor-password" type="password" autocomplete="off" aria-label="Password of the PDF" class="w-full bg-gray-900 border border-gray-600 text-white rounded-lg p-2.5">
+                <p class="text-xs text-gray-500">The password stays on your device. The PDF keeps its protection: it is saved with the same passwords and permissions.</p>
+                <div class="flex justify-end gap-2">
+                    <button id="editor-password-no" type="button" class="btn bg-gray-700 hover:bg-gray-600 text-white font-semibold px-4 py-2 rounded-lg">Cancel</button>
+                    <button type="submit" class="btn bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 rounded-lg">Unlock</button>
+                </div>
+            </form>
+        </dialog>
+
+        <dialog id="editor-confirm-dialog" aria-labelledby="editor-confirm-title"
+            class="m-auto w-[calc(100%-2rem)] max-w-md bg-gray-800 text-gray-300 rounded-lg border border-gray-700 shadow-xl backdrop:bg-black/75">
+            <div class="p-6 space-y-4">
+                <h2 id="editor-confirm-title" class="text-xl font-bold text-white">Change This PDF?</h2>
+                <p id="editor-confirm-text" class="text-sm"></p>
+                <div class="flex justify-end gap-2">
+                    <button id="editor-confirm-no" type="button" class="btn bg-gray-700 hover:bg-gray-600 text-white font-semibold px-4 py-2 rounded-lg">Cancel</button>
+                    <button id="editor-confirm-yes" type="button" class="btn bg-amber-600 hover:bg-amber-700 text-white font-semibold px-4 py-2 rounded-lg">Change It</button>
                 </div>
             </div>
         </dialog>
@@ -1470,6 +1579,11 @@ compress: () => `
 
     <div id="ocr-options" class="hidden mt-6 space-y-4">
         ${ocrControlsHTML()}
+        <div id="ocr-stopped" class="hidden p-3 bg-gray-900 border border-gray-700 rounded-lg text-sm text-gray-300">
+            <p id="ocr-stopped-text" role="status"></p>
+            <button id="ocr-use-partial" type="button" class="btn mt-2 bg-gray-700 hover:bg-gray-600 text-white font-semibold px-4 py-2 rounded-lg"></button>
+            <button id="ocr-discard-partial" type="button" title="Removes what was read from this device. The pages are then read anew." class="btn mt-2 bg-gray-700 hover:bg-gray-600 text-white font-semibold px-4 py-2 rounded-lg">Discard What Was Read</button>
+        </div>
         <button id="process-btn" class="btn-gradient w-full disabled:opacity-50" disabled>Start OCR</button>
     </div>
 
@@ -1741,7 +1855,7 @@ cropper: () => `
     ${createFileInputHTML()}
     <div id="file-display-area" class="mt-4 space-y-2"></div>
     <div id="form-filler-options" class="hidden mt-6">
-        <div class="flex flex-col lg:flex-row gap-4 h-[80vh]">
+        <div class="form-filler-workspace flex flex-col lg:flex-row gap-4 h-[80vh]">
             
             <!-- Sidebar for form fields -->
             <div class="w-full lg:w-1/3 bg-gray-900 rounded-lg p-4 overflow-y-auto border border-gray-700 flex-shrink-0">
@@ -1754,7 +1868,7 @@ cropper: () => `
 
             <!-- PDF Viewer -->
             <div class="w-full lg:w-2/3 flex flex-col items-center gap-4">
-                <div class="flex flex-nowrap items-center justify-center gap-4 p-3 bg-gray-900 rounded-lg border border-gray-700">
+                <div class="flex flex-wrap items-center justify-center gap-4 p-3 bg-gray-900 rounded-lg border border-gray-700">
                     <button id="prev-page" class="btn p-2 rounded-full bg-gray-700 hover:bg-gray-600 disabled:opacity-50">
                         <i data-lucide="chevron-left" class="w-5 h-5"></i>
                     </button>

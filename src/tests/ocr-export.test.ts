@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { exportAs, EXPORT_TYPES, joinLines, toHocr, toJson, toMarkdown, toText } from '@/js/ocr/export';
 import {
-  countWords, describeError, describeModelLanguages, describeProgress, describeResult, describeTime, findSuspects,
+  countWords, describeError, describeLeft, describeModelLanguages, describeProgress, describeResult, describeStopped, describeTime, findSuspects,
 } from '@/js/ocr/messages';
 import { ModelLanguageError } from '@/js/ocr/engines/paddle-models';
 import { ProtectedPdfError } from '@/js/ocr/text-layer';
-import { isRightToLeft, joinWords, lineText, needsSpace, pageText, paragraphs } from '@/js/ocr/text';
+import { isRightToLeft, isTable, joinWords, lineText, needsSpace, pageParts, pageText, paragraphs } from '@/js/ocr/text';
 import type { OcrLine, OcrPage, OcrResult } from '@/js/ocr/types';
 import { LanguageError } from '@/js/utils/ocr-languages';
 import { ModelError } from '@/js/utils/ocr-models';
@@ -31,6 +31,20 @@ const page = (pageIndex: number, lines: OcrLine[], more: Partial<OcrPage> = {}):
 
 const result = (pages: OcrPage[], more: Partial<OcrResult> = {}): OcrResult =>
   ({ engine: 'tesseract', languages: ['eng', 'ind'], pages, failed: [], ...more });
+
+/** A line in a cell of the first table of its page. Each cell is a paragraph of its own. */
+const inCell = (text: string, row: number, column: number, paragraph: number): OcrLine =>
+  ({ ...line(text, { top: 100 + row * 40, paragraph }), block: 1, cell: { table: 0, row, column } });
+
+/** A heading, a table of prices with three rows, and a line after it. */
+const WITH_TABLE = page(0, [
+  { ...line('Prices of this year', { paragraph: 0 }), block: 0 },
+  inCell('Item', 0, 0, 1), inCell('Price', 0, 1, 2),
+  inCell('Paper | white', 1, 0, 3), inCell('12.50', 1, 1, 4),
+  // A cell with two lines, and an empty cell next to it.
+  inCell('Ink for the print-', 2, 0, 5), inCell('er in the hall', 2, 0, 5),
+  { ...line('All prices include tax', { top: 300, paragraph: 6 }), block: 2 },
+], { tables: [{ box: { x0: 50, y0: 100, x1: 600, y1: 220 }, rows: 3, columns: 2 }] });
 
 // -------------------- TESTS --------------------
 describe('Text of recognized pages', () => {
@@ -58,6 +72,37 @@ describe('Text of recognized pages', () => {
     const made = page(0, [line('First line'), line('goes on'), line('Second paragraph', { paragraph: 1 }), line(' ', { paragraph: 2 })]);
     expect(paragraphs(made).map((lines) => lines.length)).toEqual([2, 1]);
     expect(pageText(made)).toBe('First line\ngoes on\n\nSecond paragraph');
+  });
+
+  it('should give a table row by row, with a tab between its cells', () => {
+    expect(pageText(WITH_TABLE)).toBe([
+      'Prices of this year',
+      'Item\tPrice\nPaper | white\t12.50\nInk for the printer in the hall\t',
+      'All prices include tax',
+    ].join('\n\n'));
+  });
+
+  it('should give the paragraphs and the tables of a page in the order in which they are read', () => {
+    const parts = pageParts(WITH_TABLE);
+    expect(parts.map(isTable)).toEqual([false, true, false]);
+    expect(parts.map((part) => part.lines.length)).toEqual([1, 6, 1]);
+    const [, table] = parts;
+    expect(isTable(table) && table.rows).toEqual([['Item', 'Price'], ['Paper | white', '12.50'], ['Ink for the printer in the hall', '']]);
+  });
+
+  it('should take the lines of a table that the page does not have for paragraphs', () => {
+    // The list of tables was lost, or names fewer tables than the lines do.
+    const made = page(0, WITH_TABLE.lines);
+    expect(pageParts(made).some(isTable)).toBe(false);
+    expect(pageText(made)).toContain('Item\n\nPrice');
+  });
+
+  it('should keep a table together when other lines stand between its rows in the list', () => {
+    const [heading, ...rest] = WITH_TABLE.lines;
+    const made = page(0, [rest[0], rest[1], heading, ...rest.slice(2)], { tables: WITH_TABLE.tables });
+    // The table stands where its first line is.
+    expect(pageParts(made).map(isTable)).toEqual([true, false, false]);
+    expect(pageText(made).startsWith('Item\tPrice\nPaper | white\t12.50')).toBe(true);
   });
 
   it('should give all pages as plain text, without the empty ones', () => {
@@ -93,6 +138,21 @@ describe('Export of recognized text', () => {
     ].join('\n\n'));
   });
 
+  it('should write a table as a Markdown table, with its first row as the headings', () => {
+    expect(toMarkdown(result([WITH_TABLE]))).toBe([
+      'Prices of this year',
+      '| Item | Price |\n| --- | --- |\n| Paper \\| white | 12.50 |\n| Ink for the printer in the hall |  |',
+      'All prices include tax',
+    ].join('\n\n'));
+  });
+
+  it('should not take the small letters of a table for the usual size of the text', () => {
+    // One line of text, and a table of many small lines: the line is no heading.
+    const small = Array.from({ length: 6 }, (_, index) => ({ ...inCell('cell', index % 3, Math.floor(index / 3), index + 1), ascent: 8, descent: 2 }));
+    const made = page(0, [line('Ordinary text', { height: 30 }), ...small], { tables: WITH_TABLE.tables });
+    expect(toMarkdown(result([made])).startsWith('Ordinary text')).toBe(true);
+  });
+
   it('should keep text from being taken for Markdown', () => {
     const markdown = toMarkdown(result([page(0, [line('# 5 * 3 <b> [x] a_b', { paragraph: 0 }), line('> quoted', { paragraph: 1 })])]));
     expect(markdown).toBe('\\# 5 \\* 3 \\<b> \\[x] a\\_b\n\n\\> quoted');
@@ -120,6 +180,28 @@ describe('Export of recognized text', () => {
     const made = line('Tilted text');
     made.baseline = { x0: 50, y0: 20, x1: 250, y1: 30 };
     expect(toHocr(result([page(0, [made])]))).toContain('baseline 0.05 -10');
+  });
+
+  it('should name the part of the page and the cell of each line in JSON, and the tables', () => {
+    const [made] = JSON.parse(toJson(result([WITH_TABLE]))).pages;
+    expect(made.tables).toEqual([{ box: [50, 100, 600, 220], rows: 3, columns: 2 }]);
+    expect(made.lines[0]).toMatchObject({ text: 'Prices of this year', block: 0 });
+    expect(made.lines[0].cell).toBeUndefined();
+    expect(made.lines[3]).toMatchObject({ text: 'Paper | white', block: 1, cell: [0, 1, 0] });
+    expect(made.text).toContain('Item\tPrice');
+
+    // A page that was not looked at for its parts has neither.
+    const [plain] = JSON.parse(toJson(result([page(0, [line('Plain')])]))).pages;
+    expect(plain.tables).toBeUndefined();
+    expect('block' in plain.lines[0]).toBe(false);
+  });
+
+  it('should write each cell of a table as a paragraph of its own in hOCR', () => {
+    const hocr = toHocr(result([WITH_TABLE]));
+    expect(hocr.match(/class="ocr_par"/g)).toHaveLength(7);
+    const places = ['>Item<', '>Price<', '>Paper<', '>12.50<'].map((word) => hocr.indexOf(word));
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+    expect(places[0]).toBeGreaterThan(0);
   });
 
   it('should write JSON that other programs can read', () => {
@@ -159,6 +241,15 @@ describe('Messages about text recognition', () => {
     expect(describeProgress({ stage: 'recognize', done: 0, total: 0, secondsLeft: null }).fraction).toBe(1);
     expect(describeTime(80)).toBe('about 1 minute left');
     expect(describeTime(200)).toBe('about 3 minutes left');
+  });
+
+  it('should tell which pages were read at an earlier time, and what is left when the work is stopped', () => {
+    expect(describeProgress({ stage: 'recognize', done: 130, total: 300, secondsLeft: 200, resumed: 120 }))
+      .toEqual({ text: 'Recognized 130 of 300 pages (120 read before), about 3 minutes left', fraction: 130 / 300 });
+    expect(describeProgress({ stage: 'recognize', done: 3, total: 3, secondsLeft: null, resumed: 3 }).text).toBe('Recognized 3 of 3 pages (3 read before)');
+    expect(describeStopped(12, 300)).toBe('Stopped after 12 of 300 pages. What was read is kept on this device: start again to go on from there.');
+    expect(describeLeft(1)).toBe('1 page was not read.');
+    expect(describeLeft(288)).toBe('288 pages were not read.');
   });
 
   it('should find the words that someone should check, but not those that were corrected', () => {
